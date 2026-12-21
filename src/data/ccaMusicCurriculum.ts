@@ -1,4 +1,5 @@
 import { JSSLessonTopic, CBTExamConfig } from '../types';
+import { CCA_FULL_LESSON_TOPICS, CCA_FULL_CBT_EXAMS } from './ccaFullPack';
 
 export const CCA_MUSIC_CURRICULUM: JSSLessonTopic[] = [
   // ==================== JSS 1 CCA MUSIC LESSONS ====================
@@ -615,12 +616,15 @@ export const CCA_MUSIC_CURRICULUM: JSSLessonTopic[] = [
         answer: 'To license copyrighted musical works, monitor commercial public broadcasts, and collect and distribute royalty payments to composers and performers.'
       }
     ]
-  }
+  },
+  // ==================== FULL JSS1–JSS3 CCA PACK (37 TOPICS) ====================
+  ...CCA_FULL_LESSON_TOPICS
 ];
 
-// ==================== PRE-BUILT 10-QUESTION CBT EXAMS FOR CCA MUSIC ====================
+// ==================== PRE-BUILT CBT EXAMS FOR CCA (VISUAL ARTS, CRAFTS, MUSIC & DRAMA) ====================
 
 export const CCA_MUSIC_CBT_EXAMS: CBTExamConfig[] = [
+  ...CCA_FULL_CBT_EXAMS,
   {
     id: 'cca-music-jss1-comprehensive',
     title: 'JSS 1 CCA Music Comprehensive CBT Assessment',

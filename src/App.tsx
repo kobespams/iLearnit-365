@@ -5,7 +5,6 @@ import { HubNavigationHeader } from './components/HubNavigationHeader';
 import { RoleHub } from './components/RoleHub';
 import { OfflineBanner } from './components/OfflineBanner';
 import { AdminRestrictionGuard } from './components/AdminRestrictionGuard';
-import { Admin3FAClearanceModal } from './components/Admin3FAClearanceModal';
 import { LoginPage } from './components/LoginPage';
 import { RegistrationPage } from './components/RegistrationPage';
 import { SignInModal } from './components/SignInModal';
@@ -15,8 +14,13 @@ import { SwiftPageNavigator } from './components/SwiftPageNavigator';
 import { Footer } from './components/Footer';
 import { applyTheme, getInitialTheme } from './utils/theme';
 import { getActive3FAClearance, revoke3FAClearance, subscribeAdminSession, Admin3FASession } from './services/admin3FAService';
-import { getRegisteredStudents } from './services/authStorage';
-import { logBackendTabAccess } from './services/auditTrailService';
+import {
+  getActiveRegisteredSession,
+  saveActiveRegisteredSession,
+  clearActiveRegisteredSession,
+  getRegisteredUsers,
+  userToStudentDetail,
+} from './services/authStorage';
 import {
   INITIAL_STUDENT_COURSES,
   INITIAL_ASSIGNMENTS,
@@ -33,8 +37,11 @@ const StudentPortal = lazy(() => import('./components/StudentPortal').then((m) =
 const TeacherPortal = lazy(() => import('./components/TeacherPortal').then((m) => ({ default: m.TeacherPortal })));
 const ParentPortal = lazy(() => import('./components/ParentPortal').then((m) => ({ default: m.ParentPortal })));
 const JAMBTestDriller = lazy(() => import('./components/JAMBTestDriller').then((m) => ({ default: m.JAMBTestDriller })));
-const PrivacyAndTrustCenter = lazy(() =>
-  import('./components/PrivacyAndTrustCenter').then((m) => ({ default: m.PrivacyAndTrustCenter }))
+const NoSignupPreviewPage = lazy(() =>
+  import('./components/NoSignupPreviewPage').then((m) => ({ default: m.NoSignupPreviewPage }))
+);
+const JSS2MathInteractiveStudio = lazy(() =>
+  import('./components/JSS2MathInteractiveStudio').then((m) => ({ default: m.JSS2MathInteractiveStudio }))
 );
 const JSSAllSubjectsExplorer = lazy(() =>
   import('./components/JSSAllSubjectsExplorer').then((m) => ({ default: m.JSSAllSubjectsExplorer }))
@@ -60,7 +67,13 @@ const ModuleResponseViewer = lazy(() =>
   import('./components/ModuleResponseViewer').then((m) => ({ default: m.ModuleResponseViewer }))
 );
 
-const PROTECTED_BACKEND_ROLES: UserRole[] = ['admin', 'cheal_hub', 'ilearnit_security', 'deployment'];
+declare global {
+  interface Window {
+    __I365_SECURE_ENCLAVE__?: boolean;
+  }
+}
+
+const HIDDEN_ADMIN_ROLES: UserRole[] = ['admin', 'cheal_hub', 'ilearnit_security', 'deployment'];
 
 const PortalLoadingFallback: React.FC = () => (
   <div className="max-w-4xl mx-auto px-4 py-16 text-center space-y-3" role="status" aria-live="polite">
@@ -71,14 +84,9 @@ const PortalLoadingFallback: React.FC = () => (
   </div>
 );
 
-const isPrivateAdminLogsUrl = (): boolean => {
+const isServerVerifiedEnclave = (): boolean => {
   try {
-    const params = new URLSearchParams(window.location.search);
-    return (
-      window.location.pathname.endsWith('/admin-logs') ||
-      params.get('portal') === 'admin-logs' ||
-      window.location.hash === '#/admin-logs'
-    );
+    return typeof window !== 'undefined' && window.__I365_SECURE_ENCLAVE__ === true;
   } catch {
     return false;
   }
@@ -86,22 +94,35 @@ const isPrivateAdminLogsUrl = (): boolean => {
 
 export default function App() {
   const [currentRole, setCurrentRole] = useState<UserRole>('hub');
-  const [isPrivateAdminLogsRoute, setIsPrivateAdminLogsRoute] = useState<boolean>(() => isPrivateAdminLogsUrl());
+  const [isPrivateAdminLogsRoute, setIsPrivateAdminLogsRoute] = useState<boolean>(() => isServerVerifiedEnclave());
   const [isStandaloneMode, setIsStandaloneMode] = useState<boolean>(false);
   const [initialModuleResponseId, setInitialModuleResponseId] = useState<string | undefined>(undefined);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [userSignedIn, setUserSignedIn] = useState(false);
-  const [isDemoMode, setIsDemoMode] = useState(false);
+  const [userSignedIn, setUserSignedIn] = useState<boolean>(() => Boolean(getActiveRegisteredSession()));
   const [teacherOpenCreateClass, setTeacherOpenCreateClass] = useState(false);
   const [jambQuickSample, setJambQuickSample] = useState(false);
-  const [userName, setUserName] = useState('Samuel Adebayo');
-  const [activeStudent, setActiveStudent] = useState<StudentDetail>(CURRENT_STUDENT_PROFILE);
+  const [userName, setUserName] = useState<string>(() => getActiveRegisteredSession()?.name || 'Guest Learner');
+  const [activeStudent, setActiveStudent] = useState<StudentDetail>(() => {
+    const activeSession = getActiveRegisteredSession();
+    if (activeSession) {
+      const matched = getRegisteredUsers().find(
+        (u) => u.id === activeSession.userId || u.studentId === activeSession.studentId
+      );
+      if (matched) return userToStudentDetail(matched);
+      return {
+        ...CURRENT_STUDENT_PROFILE,
+        id: activeSession.userId,
+        studentId: activeSession.studentId,
+        name: activeSession.name,
+        gradeLevel: activeSession.gradeLevel,
+      };
+    }
+    return CURRENT_STUDENT_PROFILE;
+  });
   const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // 3FA Admin Clearance state
-  const [threeFAModalOpen, setThreeFAModalOpen] = useState(false);
-  const [pendingBackendRole, setPendingBackendRole] = useState<UserRole | null>(null);
+  // Active administrative session state (used exclusively when inside verified private enclave)
   const [active3FASession, setActive3FASession] = useState<Admin3FASession | null>(() => getActive3FAClearance());
 
   const showToast = (msg: string) => {
@@ -112,7 +133,7 @@ export default function App() {
   useEffect(() => {
     const syncFromUrl = () => {
       try {
-        const privateRoute = isPrivateAdminLogsUrl();
+        const privateRoute = isServerVerifiedEnclave();
         setIsPrivateAdminLogsRoute(privateRoute);
         if (privateRoute) return;
 
@@ -127,12 +148,15 @@ export default function App() {
         if (moduleParam) {
           setInitialModuleResponseId(moduleParam);
         }
-        if (hubParam && !PROTECTED_BACKEND_ROLES.includes(hubParam)) {
+        if (hubParam && !HIDDEN_ADMIN_ROLES.includes(hubParam)) {
           setCurrentRole(hubParam);
         } else if (window.location.hash) {
-          const hashRole = window.location.hash.replace('#', '') as UserRole;
-          if (hashRole && !PROTECTED_BACKEND_ROLES.includes(hashRole)) {
-            setCurrentRole(hashRole);
+          const rawHash = window.location.hash.replace('#', '');
+          if (rawHash && rawHash !== '/admin-logs') {
+            const hashRole = rawHash as UserRole;
+            if (!HIDDEN_ADMIN_ROLES.includes(hashRole)) {
+              setCurrentRole(hashRole);
+            }
           }
         }
       } catch {
@@ -149,11 +173,16 @@ export default function App() {
     const initialTheme = getInitialTheme();
     applyTheme(initialTheme);
 
-    const registered = getRegisteredStudents();
-    if (registered.length > 0) {
-      const first = registered[0];
-      setActiveStudent(first);
-      setUserName(first.name);
+    const activeSession = getActiveRegisteredSession();
+    if (activeSession) {
+      setUserSignedIn(true);
+      setUserName(activeSession.name);
+      const matched = getRegisteredUsers().find(
+        (u) => u.id === activeSession.userId || u.studentId === activeSession.studentId
+      );
+      if (matched) {
+        setActiveStudent(userToStudentDetail(matched));
+      }
     }
   }, []);
 
@@ -172,22 +201,14 @@ export default function App() {
 
   const handleRoleSelection = (
     role: UserRole,
-    options?: { demo?: boolean; openCreateClass?: boolean; quickSample?: boolean }
+    options?: { openCreateClass?: boolean; quickSample?: boolean }
   ) => {
-    if (PROTECTED_BACKEND_ROLES.includes(role)) {
-      const clearance = getActive3FAClearance();
-      if (!clearance) {
-        setPendingBackendRole(role);
-        setThreeFAModalOpen(true);
-        return;
-      } else {
-        logBackendTabAccess(role, clearance.adminName, clearance.adminId, clearance.clearanceLevel);
-      }
+    // Public site never exposes or navigates to hidden administrative roles
+    if (HIDDEN_ADMIN_ROLES.includes(role)) {
+      setCurrentRole('hub');
+      return;
     }
 
-    if (options?.demo) {
-      setIsDemoMode(true);
-    }
     setTeacherOpenCreateClass(Boolean(options?.openCreateClass));
     setJambQuickSample(Boolean(options?.quickSample));
     setCurrentRole(role);
@@ -205,6 +226,7 @@ export default function App() {
   };
 
   const handleOpenSeparatePage = (role: UserRole) => {
+    if (HIDDEN_ADMIN_ROLES.includes(role)) return;
     try {
       const url = `${window.location.origin}${window.location.pathname}?hub=${role}&mode=standalone`;
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -219,26 +241,6 @@ export default function App() {
       setInitialModuleResponseId(moduleKey);
     }
     handleRoleSelection('module_responses');
-  };
-
-  const handle3FASuccess = (session: Admin3FASession) => {
-    setActive3FASession(session);
-    setThreeFAModalOpen(false);
-    showToast(`3FA Clearance verified: Tier 3 Clearance active for ${session.adminName}`);
-    if (pendingBackendRole) {
-      logBackendTabAccess(pendingBackendRole, session.adminName, session.adminId, session.clearanceLevel);
-      setCurrentRole(pendingBackendRole);
-      setPendingBackendRole(null);
-    }
-  };
-
-  const handleRevoke3FA = () => {
-    revoke3FAClearance();
-    setActive3FASession(null);
-    showToast('3FA Administrative Clearance revoked. Backend tabs restricted.');
-    if (PROTECTED_BACKEND_ROLES.includes(currentRole)) {
-      setCurrentRole('hub');
-    }
   };
 
   const handleMarkAnnouncementRead = (id: string) => {
@@ -279,10 +281,22 @@ export default function App() {
     showToast(`Published announcement: "${item.title}"`);
   };
 
-  const handleSignInSuccess = (role: 'student' | 'teacher' | 'parent') => {
+  const handleSignInSuccess = (role: UserRole, signedInName?: string, studentDetail?: StudentDetail) => {
     setUserSignedIn(true);
-    setIsDemoMode(false);
     setAuthModalOpen(false);
+    if (signedInName) {
+      setUserName(signedInName);
+    }
+    if (studentDetail) {
+      setActiveStudent(studentDetail);
+      saveActiveRegisteredSession({
+        id: studentDetail.id,
+        studentId: studentDetail.studentId,
+        name: studentDetail.name,
+        role: role === 'teacher' || role === 'parent' ? role : 'student',
+        gradeLevel: studentDetail.gradeLevel,
+      });
+    }
     setCurrentRole(role);
     showToast(`Signed in successfully as ${role.toUpperCase()}!`);
   };
@@ -293,47 +307,43 @@ export default function App() {
       typeof roleOrDetail === 'string' ? detailArg : roleOrDetail;
 
     setUserSignedIn(true);
-    setIsDemoMode(false);
     if (detail?.name) {
       setUserName(detail.name);
       setActiveStudent((prev) => ({
         ...prev,
         ...detail,
       }));
+      saveActiveRegisteredSession({
+        id: detail.id,
+        studentId: detail.studentId,
+        name: detail.name,
+        role: resolvedRole === 'teacher' || resolvedRole === 'parent' ? resolvedRole : 'student',
+        gradeLevel: detail.gradeLevel,
+      });
     }
     setCurrentRole(resolvedRole);
-    showToast(`Welcome back, ${detail?.name || userName}!`);
+    showToast(`Welcome back, ${detail?.name || userName}! Offline mode is now unlocked.`);
   };
 
   const handleSignOut = () => {
+    clearActiveRegisteredSession();
     setUserSignedIn(false);
-    setIsDemoMode(false);
     revoke3FAClearance();
     setActive3FASession(null);
     setCurrentRole('hub');
-    showToast('Signed out of session');
+    showToast('Signed out of registered session');
   };
 
   const exitPrivateAdminLogsRoute = () => {
-    setIsPrivateAdminLogsRoute(false);
-    setCurrentRole('hub');
     try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete('portal');
-      url.searchParams.delete('hub');
-      if (url.pathname.endsWith('/admin-logs')) {
-        url.pathname = url.pathname.replace(/\/admin-logs$/, '/') || '/';
-      }
-      if (url.hash === '#/admin-logs') {
-        url.hash = '';
-      }
-      window.history.pushState({}, '', url.toString());
+      window.location.href = '/';
     } catch {
-      // Fallback
+      setIsPrivateAdminLogsRoute(false);
+      setCurrentRole('hub');
     }
   };
 
-  const canAccessPortal = userSignedIn || isDemoMode;
+  const canAccessPortal = userSignedIn;
 
   if (isPrivateAdminLogsRoute) {
     return (
@@ -415,22 +425,6 @@ export default function App() {
         userSignedIn={userSignedIn}
       />
 
-      {/* Demo Mode Notice Bar */}
-      {isDemoMode && !userSignedIn && currentRole !== 'hub' && (
-        <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 py-2 text-xs text-amber-950 dark:text-amber-100 flex flex-wrap items-center justify-center gap-3">
-          <span className="font-semibold">
-            Demo Preview Active — Try lessons and tools freely before creating your free PIN.
-          </span>
-          <button
-            type="button"
-            onClick={() => handleRoleSelection('register')}
-            className="underline font-bold text-[#0B1D3A] dark:text-amber-300 cursor-pointer"
-          >
-            Create Account
-          </button>
-        </div>
-      )}
-
       {/* Main App Canvas */}
       <main id="main-content" className="flex-1 relative z-10 pb-12">
         {currentRole === 'login' && (
@@ -452,74 +446,80 @@ export default function App() {
         {currentRole === 'hub' && <RoleHub onSelectRole={handleRoleSelection} />}
 
         <Suspense fallback={<PortalLoadingFallback />}>
-          {/* Always-Accessible Open Learning & Trust Hubs (< 60s Try-First) */}
-          {currentRole === 'jamb_driller' && (
-            <JAMBTestDriller
-              studentName={userName}
-              initialQuickSample={jambQuickSample}
+          {/* Dedicated Open No-Sign-Up 60-Second Lesson & JAMB Preview Page */}
+          {currentRole === 'free_preview' && (
+            <NoSignupPreviewPage
+              onNavigateToRegister={() => handleRoleSelection('register')}
+              onNavigateToLogin={() => handleRoleSelection('login')}
               onBack={() => handleRoleSelection('hub')}
             />
           )}
 
-          {currentRole === 'privacy_center' && (
-            <PrivacyAndTrustCenter onSelectRole={(r) => handleRoleSelection(r)} />
-          )}
-
-          {currentRole === 'results' && (
-            <ResultsHub
-              student={activeStudent}
-              onNavigateRole={(r) => handleRoleSelection(r)}
-            />
-          )}
-
-          {currentRole === 'cgpa' && (
-            <CGPACalculatorHub
-              onNavigateRole={(r) => handleRoleSelection(r)}
-            />
-          )}
-
-          {currentRole === 'support' && (
-            <SupportHelpDeskHub
-              onNavigateRole={(r) => handleRoleSelection(r)}
-            />
-          )}
-
-          {currentRole === 'study_hub' && (
-            <StudentStudyHub
-              currentStudent={activeStudent}
-              onNavigateRole={(r) => handleRoleSelection(r)}
-            />
-          )}
-
-          {currentRole === 'module_responses' && (
-            <ModuleResponseViewer
-              initialModuleId={initialModuleResponseId}
-              onNavigateToHub={(r) => handleRoleSelection(r)}
-              onClose={() => handleRoleSelection('hub')}
-            />
-          )}
-
-
-
-          {/* Role Portals (Supports Demo Mode or Signed-In Account) */}
+          {/* Strict Registration Gate: No full portal access without server website registration/sign-in */}
           {!canAccessPortal &&
-          (currentRole === 'student' ||
-            currentRole === 'teacher' ||
-            currentRole === 'parent' ||
-            currentRole === 'jss_math' ||
-            currentRole === 'cyber_security' ||
-            currentRole === 'cbt') ? (
+          currentRole !== 'hub' &&
+          currentRole !== 'free_preview' &&
+          currentRole !== 'login' &&
+          currentRole !== 'register' ? (
             <AuthGuardNotice
               targetRole={currentRole}
               onNavigateToAuth={() => handleRoleSelection('login')}
               onNavigateToRegister={() => handleRoleSelection('register')}
-              onTryDemoMode={() => {
-                setIsDemoMode(true);
-                showToast('Demo Mode enabled — explore freely!');
-              }}
+              onOpenFreePreview={() => handleRoleSelection('free_preview')}
             />
-          ) : (
+          ) : canAccessPortal ? (
             <>
+              {currentRole === 'jamb_driller' && (
+                <JAMBTestDriller
+                  studentName={userName}
+                  initialQuickSample={jambQuickSample}
+                  onBack={() => handleRoleSelection('hub')}
+                />
+              )}
+
+              {currentRole === 'jss2_math' && (
+                <JSS2MathInteractiveStudio
+                  onOpenCBT={() => handleRoleSelection('cbt')}
+                  onAssignClasswork={(title, weekLabel) => {
+                    showToast(`Classwork "${title}" (${weekLabel}) saved to classroom roster!`);
+                  }}
+                />
+              )}
+
+              {currentRole === 'results' && (
+                <ResultsHub
+                  student={activeStudent}
+                  onNavigateRole={(r) => handleRoleSelection(r)}
+                />
+              )}
+
+              {currentRole === 'cgpa' && (
+                <CGPACalculatorHub
+                  onNavigateRole={(r) => handleRoleSelection(r)}
+                />
+              )}
+
+              {currentRole === 'support' && (
+                <SupportHelpDeskHub
+                  onNavigateRole={(r) => handleRoleSelection(r)}
+                />
+              )}
+
+              {currentRole === 'study_hub' && (
+                <StudentStudyHub
+                  currentStudent={activeStudent}
+                  onNavigateRole={(r) => handleRoleSelection(r)}
+                />
+              )}
+
+              {currentRole === 'module_responses' && (
+                <ModuleResponseViewer
+                  initialModuleId={initialModuleResponseId}
+                  onNavigateToHub={(r) => handleRoleSelection(r)}
+                  onClose={() => handleRoleSelection('hub')}
+                />
+              )}
+
               {currentRole === 'cbt' && (
                 <CBTExamInterface
                   currentUser={{
@@ -589,7 +589,7 @@ export default function App() {
                 />
               )}
             </>
-          )}
+          ) : null}
         </Suspense>
       </main>
 
@@ -599,17 +599,6 @@ export default function App() {
         currentUserId={currentUserId}
         onMarkRead={handleMarkAnnouncementRead}
         onNavigateRole={(r) => handleRoleSelection(r)}
-      />
-
-      {/* 3FA Administrative Clearance Modal */}
-      <Admin3FAClearanceModal
-        isOpen={threeFAModalOpen}
-        onClose={() => {
-          setThreeFAModalOpen(false);
-          setPendingBackendRole(null);
-        }}
-        onClearanceVerified={handle3FASuccess}
-        targetRole={pendingBackendRole || 'admin'}
       />
 
       {/* Authentication Modal */}

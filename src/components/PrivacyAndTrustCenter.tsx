@@ -14,10 +14,16 @@ import {
 import { UserRole } from '../types';
 
 interface PrivacyAndTrustCenterProps {
-  onSelectRole: (role: UserRole) => void;
+  onSelectRole?: (role: UserRole) => void;
+  embeddedInAdmin?: boolean;
+  onBack?: () => void;
 }
 
-export const PrivacyAndTrustCenter: React.FC<PrivacyAndTrustCenterProps> = ({ onSelectRole }) => {
+export const PrivacyAndTrustCenter: React.FC<PrivacyAndTrustCenterProps> = ({
+  onSelectRole,
+  embeddedInAdmin = true,
+  onBack,
+}) => {
   const [confirmClear, setConfirmClear] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -74,14 +80,17 @@ export const PrivacyAndTrustCenter: React.FC<PrivacyAndTrustCenterProps> = ({ on
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-8">
       <div className="bg-[#0B1D3A] text-slate-100 rounded-3xl p-6 sm:p-10 border border-blue-500/30 shadow-xl space-y-4">
         <button
           type="button"
-          onClick={() => onSelectRole('hub')}
+          onClick={() => {
+            if (onBack) onBack();
+            else if (onSelectRole) onSelectRole('hub');
+          }}
           className="inline-flex items-center gap-1.5 text-xs font-sora font-semibold text-slate-200 hover:text-white bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-xl transition cursor-pointer"
         >
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to Home
+          <ArrowLeft className="w-3.5 h-3.5" /> {embeddedInAdmin ? 'Back to Admin Logs' : 'Back'}
         </button>
 
         <div className="space-y-2">

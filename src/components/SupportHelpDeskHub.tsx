@@ -53,8 +53,8 @@ const FAQS = [
     a: "iLearnit-365 supports both the 5.0 Nigerian/British university scale (A=5, B=4, C=3, D=2, E=1, F=0) and the 4.0 standard scale. Quality points are computed dynamically per credit unit."
   },
   {
-    q: "What is the 3-Factor Authentication (3FA) Clearance Protocol?",
-    a: "All administrative backend tabs require three verification layers: (1) Institutional Master Passkey, (2) Live 6-digit Time-Based One-Time Passcode (TOTP), and (3) FIDO2 Hardware Key / Biometric Attestation."
+    q: "How do I install iLearnit-365 for offline study?",
+    a: "After registering and signing in, click the Download App button in the top header or your Student Dashboard to install iLearnit-365 on your phone or computer. Downloaded lessons and CBT packs work offline and online."
   }
 ];
 

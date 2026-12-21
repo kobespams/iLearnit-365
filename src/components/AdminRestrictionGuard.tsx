@@ -268,10 +268,13 @@ export const AdminRestrictionGuard: React.FC<AdminRestrictionGuardProps> = ({
 
       <div className="relative z-10 max-w-md w-full bg-slate-900/95 border border-purple-500/30 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
         <div className="text-center space-y-3 pb-5 border-b border-slate-800">
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-purple-600 via-indigo-600 to-slate-900 p-0.5 shadow-lg shadow-purple-900/40 flex items-center justify-center">
-            <div className="w-full h-full bg-slate-950 rounded-[14px] flex items-center justify-center">
-              <ShieldAlert className="w-8 h-8 text-purple-300" />
-            </div>
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-white border-2 border-purple-400/60 p-1 shadow-lg shadow-purple-900/40 overflow-hidden">
+            <img
+              src="/ilearnit-santa-emblem.jpg"
+              alt="iLearnit-365 Emblem"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-contain rounded-xl"
+            />
           </div>
 
           <div>

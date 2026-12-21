@@ -16,7 +16,7 @@ interface SwiftPageNavigatorProps {
 interface DestinationItem {
   id: UserRole;
   label: string;
-  category: 'core' | 'learning' | 'academic' | 'admin';
+  category: 'core' | 'learning' | 'academic';
   description: string;
   icon: React.ComponentType<{ className?: string }>;
   accentColor: string;
@@ -29,7 +29,7 @@ const DESTINATIONS: DestinationItem[] = [
     id: 'hub',
     label: 'Main Portals Hub',
     category: 'core',
-    description: 'Central directory for all learners, educators, parents, and administrators.',
+    description: 'Central directory for all learners, educators, and parents.',
     icon: LayoutGrid,
     accentColor: 'from-blue-600 to-indigo-600',
   },
@@ -68,13 +68,22 @@ const DESTINATIONS: DestinationItem[] = [
     badge: '2000–2025',
   },
   {
-    id: 'privacy_center',
-    label: 'Privacy Policy & Minor Consent Center',
-    category: 'academic',
-    description: 'Data protection details (NDPA, COPPA, GDPR), minor consent policy, and JSON export/delete.',
-    icon: ShieldCheck,
-    accentColor: 'from-teal-600 to-emerald-700',
-    badge: 'NDPA / GDPR',
+    id: 'free_preview',
+    label: '60-Second Free Lesson & JAMB Preview',
+    category: 'learning',
+    description: 'Try a fast-loading 60s JSS2 lesson or JAMB UTME drill before registering on any 3G network.',
+    icon: Sparkles,
+    accentColor: 'from-amber-500 to-orange-600',
+    badge: 'No Sign-Up',
+  },
+  {
+    id: 'jss2_math',
+    label: 'JSS2 Second Term Math Interactive Studio',
+    category: 'learning',
+    description: 'Live balance scales, inequality number lines, linear graphs, classworks, and course presentation.',
+    icon: Calculator,
+    accentColor: 'from-blue-600 to-indigo-700',
+    badge: '2nd Term Live',
   },
   {
     id: 'study_hub',
@@ -234,10 +243,10 @@ export const SwiftPageNavigator: React.FC<SwiftPageNavigatorProps> = ({
             {/* Quick Pills for Frequently Accessed Learning Tools */}
             <div className="hidden md:flex items-center gap-1.5">
               {[
+                { id: 'jss2_math' as UserRole, label: 'JSS2 Math' },
                 { id: 'jss_math' as UserRole, label: 'JSS 1–3' },
                 { id: 'jamb_driller' as UserRole, label: 'JAMB' },
-                { id: 'cyber_security' as UserRole, label: 'Cyber Lab' },
-                { id: 'cbt' as UserRole, label: 'CBT Suite' },
+                { id: 'cbt' as UserRole, label: 'TestDriller CBT' },
               ].map(p => (
                 <button
                   key={p.id}

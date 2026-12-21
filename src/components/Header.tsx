@@ -8,6 +8,7 @@ import {
   Layers, ExternalLink
 } from 'lucide-react';
 import { applyTheme, getInitialTheme, ThemeMode, THEME_OPTIONS } from '../utils/theme';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   currentRole: UserRole;
@@ -63,9 +64,9 @@ export const Header: React.FC<HeaderProps> = ({
           onClick={() => handleNavigate('hub')}
           className="flex items-center gap-3 text-left group focus:outline-none cursor-pointer shrink-0"
         >
-          <div className="relative w-9 h-9 sm:w-10 sm:h-10 rounded-2xl overflow-hidden shadow-md group-hover:scale-105 group-hover:shadow-blue-500/30 transition-all border border-blue-500/30 bg-slate-900 p-0.5">
+          <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl overflow-hidden shadow-md group-hover:scale-105 group-hover:shadow-blue-500/30 transition-all border border-[#D8DFEA] dark:border-blue-500/40 bg-white p-0.5">
             <img
-              src="/src/assets/images/ilearnit_logo_1786816502338.jpg"
+              src="/ilearnit-santa-emblem.jpg"
               alt="iLearnit-365 Logo"
               referrerPolicy="no-referrer"
               className="w-full h-full object-contain rounded-xl"
@@ -156,13 +157,25 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Transcripts</span>
           </button>
 
+          <button
+            onClick={() => handleNavigate('free_preview')}
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
+              currentRole === 'free_preview'
+                ? 'bg-amber-500 text-[#0B1D3A] shadow-sm font-bold'
+                : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <span>60s Free Try</span>
+          </button>
+
           {/* All Portals Dropdown */}
           <div className="relative">
             <button
               onClick={() => setPagesDropdownOpen(!pagesDropdownOpen)}
               aria-expanded={pagesDropdownOpen}
               className={`flex items-center gap-1 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-                ['cgpa', 'support', 'teacher', 'parent', 'cyber_security', 'privacy_center'].includes(currentRole)
+                ['cgpa', 'support', 'teacher', 'parent', 'cyber_security', 'jss2_math'].includes(currentRole)
                   ? 'bg-indigo-600 text-white shadow-sm font-bold'
                   : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-700'
               }`}
@@ -237,11 +250,11 @@ export const Header: React.FC<HeaderProps> = ({
                     </button>
 
                     <button
-                      onClick={() => handleNavigate('privacy_center')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition cursor-pointer"
+                      onClick={() => handleNavigate('jss2_math')}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-blue-700 dark:text-blue-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition cursor-pointer"
                     >
-                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                      <span>Privacy Policy &amp; Data Protection</span>
+                      <Calculator className="w-4 h-4 text-blue-600" />
+                      <span>JSS2 Math Interactive Studio</span>
                     </button>
                   </div>
                 </div>
@@ -251,8 +264,13 @@ export const Header: React.FC<HeaderProps> = ({
 
         </nav>
 
-        {/* Right Tools (Theme, Bell, Profile, Mobile Menu Button) */}
+        {/* Right Tools (Offline App, Theme, Bell, Profile, Mobile Menu Button) */}
         <div className="flex items-center gap-2">
+          <PWAInstallButton
+            userSignedIn={userSignedIn}
+            onRequireAuth={() => handleNavigate('register')}
+            variant="header"
+          />
 
           {/* Announcements Notification Bell */}
           <button
@@ -437,10 +455,16 @@ export const Header: React.FC<HeaderProps> = ({
               🎯 JAMB Scheme &amp; Driller
             </button>
             <button
-              onClick={() => handleNavigate('privacy_center')}
-              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 font-sora font-bold text-left text-slate-800 dark:text-slate-200"
+              onClick={() => handleNavigate('free_preview')}
+              className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 font-sora font-bold text-left text-amber-900 dark:text-amber-300"
             >
-              🛡️ Privacy &amp; Minor Consent
+              ⏱️ 60s Free Preview (No Sign-Up)
+            </button>
+            <button
+              onClick={() => handleNavigate('jss2_math')}
+              className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 font-sora font-bold text-left text-blue-800 dark:text-blue-300"
+            >
+              📐 JSS2 Math Interactive Studio
             </button>
           </div>
         </div>

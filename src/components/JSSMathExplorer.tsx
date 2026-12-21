@@ -240,6 +240,20 @@ User Question/Task: ${promptToUse}`;
             >
               <Sparkles className="w-4 h-4 fill-slate-950" /> Weekly AI Lesson Generator
             </button>
+            <a
+              href={
+                selectedLevel === 'JSS1'
+                  ? '/assets/aistudio/JSS1_Mathematics_Full_Notes_and_Exercises_46b8d913.md'
+                  : selectedLevel === 'JSS2'
+                  ? '/assets/aistudio/JSS2_Mathematics_Second_Term_Notes_and_Questions_450ed564.md'
+                  : '/assets/aistudio/JSS3_Mathematics_Notes_and_Questions_8accb881.md'
+              }
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2.5 rounded-xl transition text-sm cursor-pointer shadow-sm"
+            >
+              <BookOpen className="w-4 h-4" /> Download {selectedLevel} Notes (.md)
+            </a>
             <button
               onClick={handlePrintWorksheet}
               className="inline-flex items-center gap-2 bg-white/10 hover:bg-white/20 text-white border border-white/20 font-semibold px-4 py-2.5 rounded-xl transition text-sm backdrop-blur-md cursor-pointer"

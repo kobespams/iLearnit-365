@@ -26,6 +26,8 @@ import {
   Send,
   Wifi,
   Clock,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { getRegisteredUsers, getAuditLogs } from '../services/authStorage';
 import {
@@ -53,6 +55,7 @@ import AdminDashboard from './AdminDashboard';
 import { ChealSecureHub } from './ChealSecureHub';
 import { ILearnitSecurityCenter } from './ILearnitSecurityCenter';
 import { NetlifyCloudDeploymentHub } from './NetlifyCloudDeploymentHub';
+import { PrivacyAndTrustCenter } from './PrivacyAndTrustCenter';
 
 interface AdminBackendLogsPortalProps {
   onExitToPublic: () => void;
@@ -60,7 +63,14 @@ interface AdminBackendLogsPortalProps {
 }
 
 type LogMonitorTab = 'all' | 'student' | 'teacher' | 'parent' | 'ai_security';
-type ConsoleSection = 'logs_monitor' | 'email_server' | 'master_vault' | 'cheal_enclave' | 'security_otp' | 'cloud_deploy';
+type ConsoleSection =
+  | 'logs_monitor'
+  | 'email_server'
+  | 'privacy_compliance'
+  | 'master_vault'
+  | 'cheal_enclave'
+  | 'security_otp'
+  | 'cloud_deploy';
 
 interface UnifiedLogRow {
   id: string;
@@ -112,6 +122,18 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
   const [lastRefreshedAt, setLastRefreshedAt] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   );
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const handleCopyBackendLink = async () => {
+    const backendUrl = window.location.href.split('#')[0];
+    try {
+      await navigator.clipboard.writeText(backendUrl);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2500);
+    } catch {
+      setLinkCopied(false);
+    }
+  };
 
   // Backend Email Server & Secured Registry state (Admin Bearer Protected)
   const [emailStatus, setEmailStatus] = useState<ServerEmailStatus | null>(null);
@@ -509,8 +531,13 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
       <header className="bg-[#0B1D3A] border-b border-blue-500/30 px-4 sm:px-8 py-4 shadow-lg">
         <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-600/20 border border-indigo-400/40 flex items-center justify-center text-indigo-300 shrink-0">
-              <ShieldCheck className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-2xl bg-white border border-blue-400/40 overflow-hidden p-0.5 shadow-md shrink-0">
+              <img
+                src="/ilearnit-santa-emblem.jpg"
+                alt="iLearnit-365 Emblem"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain rounded-xl"
+              />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -525,12 +552,21 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
                 Administrative Backend Logs &amp; Registry Monitor
               </h1>
               <p className="text-xs text-slate-300">
-                Centralized real-time monitoring for Student, Teacher, and Parent records, audit events, and AI oversight.
+                Centralized real-time monitoring for Student, Teacher, and Parent records, audit events, privacy controls, and SMTP outreach.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyBackendLink}
+              className="px-3 py-2 rounded-xl bg-indigo-600/80 hover:bg-indigo-500 border border-indigo-400/40 text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer transition"
+              title="Copy private secure backend URL"
+            >
+              {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5 text-amber-200" />}
+              <span>{linkCopied ? 'Link Copied' : 'Copy Backend Link'}</span>
+            </button>
             <button
               type="button"
               onClick={handleRefresh}
@@ -591,6 +627,7 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
           {[
             { id: 'logs_monitor' as const, label: 'Students / Teachers / Parents Logs', icon: Activity },
             { id: 'email_server' as const, label: 'Email Server & Outreach (ilearnit365@gmail.com)', icon: Mail },
+            { id: 'privacy_compliance' as const, label: 'Privacy Policy & Data Controls', icon: ShieldCheck },
             { id: 'master_vault' as const, label: 'Registrar Master Vault', icon: Users },
             { id: 'cheal_enclave' as const, label: 'CHEAL SOC Enclave', icon: Shield },
             { id: 'security_otp' as const, label: 'Security & OTP Center', icon: Lock },
@@ -619,6 +656,9 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
 
       {/* Main Content Area */}
       <div className="max-w-7xl mx-auto px-4 sm:px-8 pt-6 space-y-6">
+        {activeSection === 'privacy_compliance' && (
+          <PrivacyAndTrustCenter embeddedInAdmin onBack={() => setActiveSection('logs_monitor')} />
+        )}
         {activeSection === 'master_vault' && (
           <AdminDashboard onNavigateRole={() => setActiveSection('logs_monitor')} isStandaloneMode />
         )}

@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
@@ -1926,15 +1927,83 @@ Return ONLY valid JSON matching this schema:
     });
   });
 
+  // Private Administrative Backend Link (Server-Side Secret Token Only — Hidden from Public App)
+  const PORTAL_TOKEN_FILE = path.join(process.cwd(), '.admin-portal-token');
+  const getAdminPortalToken = (): string => {
+    const envToken = process.env.ADMIN_PORTAL_TOKEN?.trim();
+    if (envToken && envToken.length >= 16) return envToken;
+    try {
+      if (fs.existsSync(PORTAL_TOKEN_FILE)) {
+        const stored = fs.readFileSync(PORTAL_TOKEN_FILE, 'utf8').trim();
+        if (stored.length >= 16) return stored;
+      }
+      const generated = crypto.randomBytes(16).toString('hex');
+      fs.writeFileSync(PORTAL_TOKEN_FILE, generated, { mode: 0o600 });
+      return generated;
+    } catch {
+      return crypto.createHash('sha256').update(process.env.ADMIN_MASTER_KEY || 'ilearnit365-enclave-fallback').digest('hex').slice(0, 32);
+    }
+  };
+
+  const ADMIN_PORTAL_TOKEN = getAdminPortalToken();
+  const isValidPortalToken = (candidate: string): boolean => {
+    if (!candidate || typeof candidate !== 'string') return false;
+    const a = Buffer.from(candidate.trim(), 'utf8');
+    const b = Buffer.from(ADMIN_PORTAL_TOKEN, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  };
+
   // Vite middleware for development vs static serve for production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true, host: '0.0.0.0', port: 3000 },
       appType: 'spa',
     });
+
+    app.get('/secure-console/:token', async (req, res, next) => {
+      if (!isValidPortalToken(req.params.token)) {
+        return res.status(404).type('text/plain').send('Not Found');
+      }
+      try {
+        const indexPath = path.join(process.cwd(), 'index.html');
+        let html = fs.readFileSync(indexPath, 'utf8');
+        html = html.replace(
+          '</head>',
+          '    <meta name="robots" content="noindex, nofollow, noarchive" />\n    <script>window.__I365_SECURE_ENCLAVE__ = true;</script>\n  </head>'
+        );
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        res.setHeader('Referrer-Policy', 'no-referrer');
+        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+
+    app.get('/secure-console/:token', (req, res) => {
+      if (!isValidPortalToken(req.params.token)) {
+        return res.status(404).type('text/plain').send('Not Found');
+      }
+      const indexPath = path.join(distPath, 'index.html');
+      let html = fs.readFileSync(indexPath, 'utf8');
+      html = html.replace(
+        '</head>',
+        '    <meta name="robots" content="noindex, nofollow, noarchive" />\n    <script>window.__I365_SECURE_ENCLAVE__ = true;</script>\n  </head>'
+      );
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+    });
+
     app.use(express.static(distPath));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
@@ -1943,6 +2012,7 @@ Return ONLY valid JSON matching this schema:
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
+    console.log(`Private Admin Backend Link: /secure-console/${ADMIN_PORTAL_TOKEN}`);
   });
 }
 

@@ -25,7 +25,8 @@ import {
   authenticateByEmail, 
   userToStudentDetail,
   getRegisteredUsers,
-  getRegisteredStudents 
+  getRegisteredStudents,
+  saveActiveRegisteredSession,
 } from '../services/authStorage';
 import { reportPublicActivity } from '../services/emailAndActivityService';
 import { THEME_OPTIONS, applyTheme, getInitialTheme, ThemeMode } from '../utils/theme';
@@ -83,6 +84,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         return;
       }
 
+      saveActiveRegisteredSession(user);
       const studentDetail = userToStudentDetail(user);
       void reportPublicActivity({
         activityType: 'USER_LOGIN_PIN',
@@ -110,6 +112,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         return;
       }
 
+      saveActiveRegisteredSession(user);
       const studentDetail = userToStudentDetail(user);
       void reportPublicActivity({
         activityType: 'USER_LOGIN_EMAIL',
@@ -125,6 +128,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   const handleQuickSelectUser = (user: RegisteredUser) => {
+    saveActiveRegisteredSession(user);
     const studentDetail = userToStudentDetail(user);
     void reportPublicActivity({
       activityType: 'USER_LOGIN_PROFILE',
@@ -153,13 +157,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               <div className="relative group">
                 <div className="absolute -inset-2 bg-gradient-to-r from-cyan-500/40 via-blue-600/30 to-amber-500/40 rounded-2xl blur-lg opacity-80 group-hover:opacity-100 transition duration-500 animate-pulse-glow pointer-events-none" />
                 
-                <div className="cyber-logo-container relative w-16 h-16 rounded-2xl shadow-xl p-1 transition-transform duration-300 group-hover:scale-105">
+                <div className="cyber-logo-container relative w-16 h-16 rounded-2xl shadow-xl p-1 bg-white transition-transform duration-300 group-hover:scale-105">
                   <div className="cyber-scanline" />
                   <img
-                    src="/src/assets/images/ilearnit_logo_1786816502338.jpg"
+                    src="/ilearnit-santa-emblem.jpg"
                     alt="iLearnit-365 Logo"
                     referrerPolicy="no-referrer"
-                    className="relative z-10 w-full h-full object-cover rounded-xl"
+                    className="relative z-10 w-full h-full object-contain rounded-xl"
                   />
                 </div>
               </div>

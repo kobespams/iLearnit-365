@@ -1,5 +1,6 @@
 import { Course, Assignment, ClassGroup, StudentDetail, TeacherNote, QuizQuestion, Announcement } from '../types';
 import { getRegisteredStudents, getRegisteredUsers, userToStudentDetail } from '../services/authStorage';
+import { JSS2_SECOND_TERM_CLASSWORKS_AND_ASSIGNMENTS } from './jss2SecondTermMath';
 
 export const INITIAL_STUDENT_COURSES: Course[] = [
   {
@@ -18,17 +19,17 @@ export const INITIAL_STUDENT_COURSES: Course[] = [
   },
   {
     id: 'math201',
-    code: 'MATH-402',
-    title: 'JSS Mathematics & Algebraic Equations',
+    code: 'MATH-201',
+    title: 'JSS2 Mathematics — Second Term Complete Scheme',
     instructor: 'Dr. Folashade Adeleke',
-    progress: 95,
+    progress: 72,
     grade: 'A+',
     color: '#2E9B58',
     schedule: 'Tue / Thu 09:15 AM',
-    nextAssignment: 'Quadratic Factorization & Angle Theorems',
-    nextDueDate: 'Aug 12, 5:00 PM',
+    nextAssignment: 'Week 3 & 4: Linear Inequalities, Number Line & Word Problems',
+    nextDueDate: 'Friday, Week 3',
     totalModules: 10,
-    completedModules: 9,
+    completedModules: 3,
   },
   {
     id: 'cca101',
@@ -129,6 +130,7 @@ export const INITIAL_ASSIGNMENTS: Assignment[] = [
     feedback: 'Top score in the state. Clear understanding of firewall rule sets and threat vectors.',
     category: 'Exam',
   },
+  ...JSS2_SECOND_TERM_CLASSWORKS_AND_ASSIGNMENTS,
 ];
 
 export const INITIAL_CLASSES: ClassGroup[] = [
@@ -145,12 +147,12 @@ export const INITIAL_CLASSES: ClassGroup[] = [
   {
     id: 'c2',
     code: 'MATH-201',
-    name: 'JSS Mathematics & Algebraic Reasoning (JSS2 Beta)',
+    name: 'JSS2 Mathematics Second Term (Equations, Inequalities, Graphs & Scale)',
     studentsCount: 32,
     avgGrade: '94.2%',
-    pendingGrading: 6,
+    pendingGrading: 8,
     schedule: 'Tue/Thu 11:30 AM',
-    recentTopic: 'Simultaneous Linear Equations & Practical Word Problems',
+    recentTopic: 'Linear Inequalities I & II, Graphs I & II, Plane Figures & Scale Drawing',
   },
   {
     id: 'c3',

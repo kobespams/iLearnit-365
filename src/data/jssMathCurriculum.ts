@@ -1,4 +1,7 @@
 import { JSSLessonTopic } from '../types';
+import { JSS2_SECOND_TERM_LESSON_TOPICS } from './jss2SecondTermMath';
+import { JSS1_MATH_FULL_LESSON_TOPICS } from './jss1MathFullPack';
+import { JSS3_MATH_FULL_LESSON_TOPICS } from './jss3MathFullPack';
 
 export const JSS_MATH_CURRICULUM: JSSLessonTopic[] = [
   // ==================== JSS 1 LESSONS ====================
@@ -588,114 +591,8 @@ export const JSS_MATH_CURRICULUM: JSSLessonTopic[] = [
       }
     ]
   },
-  {
-    id: 'jss2-04',
-    file: 'JSS2/04_Pythagoras_Theorem.txt',
-    title: '04. Pythagoras Theorem',
-    level: 'JSS2',
-    term: 2,
-    recommendedWeek: 1,
-    summary: 'The relationship between sides of a right-angled triangle, hypotenuse calculations, finding unknown legs, Pythagorean triples (3-4-5, 5-12-13, 8-15-17), and real-world distance applications.',
-    keyFormulas: [
-      'Pythagoras Theorem: a^2 + b^2 = c^2 (where c is hypotenuse)',
-      'Hypotenuse: c = √(a^2 + b^2)',
-      'Leg a: a = √(c^2 - b^2)'
-    ],
-    workedExamples: [
-      {
-        problem: 'A ladder of length 13m leans against a vertical wall. If the base of the ladder is 5m away from the wall, how high up the wall does the ladder reach?',
-        solution: 'Let height = h.\nh^2 + 5^2 = 13^2\nh^2 + 25 = 169\nh^2 = 169 - 25 = 144\nh = √144 = 12 meters.'
-      }
-    ],
-    teacherGuide: 'Draw right triangles in various orientations on the board so students identify the hypotenuse opposite the 90° angle regardless of rotation.',
-    practiceQuestions: [
-      {
-        question: 'Find the hypotenuse of a right triangle with legs 9 cm and 12 cm.',
-        answer: 'c^2 = 9^2 + 12^2 = 81 + 144 = 225 => c = √225 = 15 cm'
-      },
-      {
-        question: 'Verify if sides 7 cm, 24 cm, and 25 cm form a right triangle.',
-        answer: '7^2 + 24^2 = 49 + 576 = 625. 25^2 = 625. Yes, it is a right-angled triangle.'
-      }
-    ],
-    weeklySchedule: [
-      {
-        term: 2,
-        weekNumber: 1,
-        weekTitle: 'Week 1: Geometric Proof & Hypotenuse Derivation',
-        focusSubtopics: ['Hypotenuse identification', 'Area proof of a² + b² = c²', 'Pythagorean Triples'],
-        weeklyObjective: 'Derive Pythagoras theorem visually and identify common triples (3-4-5, 5-12-13).',
-        teachingActivities: ['Cut-out square area verification activity', 'Triples speed mental recall'],
-        weeklyAssignment: 'Exercise 4A: Calculate missing hypotenuse for 10 triangles.',
-        status: 'upcoming'
-      },
-      {
-        term: 2,
-        weekNumber: 2,
-        weekTitle: 'Week 2: Ladder & Distance Word Problems',
-        focusSubtopics: ['Ladder leaning against wall', 'Walking distance north/east', 'Diagonals of rectangles'],
-        weeklyObjective: 'Solve real-world spatial distance word problems using square roots.',
-        teachingActivities: ['Classroom ladder inclination demo', 'Map distance problem solving'],
-        weeklyAssignment: 'Exercise 4B: 8 Pythagoras word problems.',
-        status: 'upcoming'
-      }
-    ]
-  },
-  {
-    id: 'jss2-05',
-    file: 'JSS2/05_Cylinder_Cone_and_Solid_Shapes.txt',
-    title: '05. Cylinder, Cone, and Solid Shapes',
-    level: 'JSS2',
-    term: 2,
-    recommendedWeek: 3,
-    summary: 'Surface area and volume calculations for 3D solids including cylinders, cones, spheres, rectangular prisms (cuboids), and triangular prisms.',
-    keyFormulas: [
-      'Cylinder Volume: V = π * r^2 * h',
-      'Cylinder Total Surface Area: TSA = 2*π*r*h + 2*π*r^2 = 2*π*r*(h + r)',
-      'Cone Volume: V = (1/3) * π * r^2 * h',
-      'Cone Curved Surface Area: CSA = π * r * l (where l = √(r^2 + h^2))',
-      'Sphere Volume: V = (4/3) * π * r^3; Surface Area = 4 * π * r^2'
-    ],
-    workedExamples: [
-      {
-        problem: 'Calculate the total surface area and volume of a closed cylinder with radius 7 cm and height 10 cm (Take π = 22/7).',
-        solution: 'Volume = π r^2 h = (22/7) x 7^2 x 10 = 22 x 7 x 10 = 1540 cm^3.\nTSA = 2 π r (h + r) = 2 x (22/7) x 7 x (10 + 7) = 44 x 17 = 748 cm^2.'
-      }
-    ],
-    teacherGuide: 'Bring physical cans (cylinders) and party hats (cones) to class. Fill a cone with sand to show 3 cone volumes fill exactly 1 cylinder of equal base & height.',
-    practiceQuestions: [
-      {
-        question: 'Find the volume of a cone with base radius 6 cm and vertical height 14 cm (π = 22/7).',
-        answer: 'V = (1/3) x (22/7) x 6^2 x 14 = (1/3) x (22/7) x 36 x 14 = 22 x 12 x 2 = 528 cm^3'
-      },
-      {
-        question: 'Calculate the volume of a sphere of radius 3 cm in terms of π.',
-        answer: 'V = (4/3) x π x 3^3 = (4/3) x 27 π = 36π cm^3'
-      }
-    ],
-    weeklySchedule: [
-      {
-        term: 2,
-        weekNumber: 3,
-        weekTitle: 'Week 3: Cylinder Volume & Total Surface Area',
-        focusSubtopics: ['Cylinder net decomposition', 'Curved surface area', 'Volume V = π r² h'],
-        weeklyObjective: 'Calculate total surface area and capacity of tin cans and cylindrical water tanks.',
-        teachingActivities: ['Unrolling cylindrical tin labels to show net rectangle', 'Tank capacity calculations'],
-        weeklyAssignment: 'Exercise 5A: Cylinder volume and surface area worksheet.',
-        status: 'upcoming'
-      },
-      {
-        term: 2,
-        weekNumber: 4,
-        weekTitle: 'Week 4: Cones & Spheres Mensuration',
-        focusSubtopics: ['Cone slant height vs vertical height', 'Cone volume V = 1/3 π r² h', 'Sphere volume and area'],
-        weeklyObjective: 'Calculate slant heights using Pythagoras and evaluate cone/sphere volumes.',
-        teachingActivities: ['Sand filling cone-to-cylinder volume experiment', 'Sphere area formula demo'],
-        weeklyAssignment: 'Exercise 5B: Cones and spheres calculations.',
-        status: 'upcoming'
-      }
-    ]
-  },
+  // ==================== JSS 2 SECOND TERM (UPDATED FROM COURSE NOTES) ====================
+  ...JSS2_SECOND_TERM_LESSON_TOPICS,
 
   // ==================== JSS 3 LESSONS ====================
   {
@@ -968,5 +865,9 @@ export const JSS_MATH_CURRICULUM: JSSLessonTopic[] = [
         status: 'upcoming'
       }
     ]
-  }
+  },
+  // ==================== JSS1 FULL NOTES & EXERCISES (UPLOADED PACK) ====================
+  ...JSS1_MATH_FULL_LESSON_TOPICS,
+  // ==================== JSS3 FULL TERMS 1–3 & MIXED REVISION (UPLOADED PACK) ====================
+  ...JSS3_MATH_FULL_LESSON_TOPICS
 ];

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { UserRole, StudentDetail } from '../types';
 import { X, GraduationCap, BookOpen, Users, Lock, LogIn, KeyRound, Check, UserPlus, AlertCircle } from 'lucide-react';
-import { authenticateByPin, authenticateByEmail, userToStudentDetail } from '../services/authStorage';
+import { authenticateByPin, authenticateByEmail, userToStudentDetail, saveActiveRegisteredSession } from '../services/authStorage';
 
 interface SignInModalProps {
   isOpen: boolean;
@@ -48,6 +48,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         return;
       }
 
+      saveActiveRegisteredSession(user);
       const studentDetail = userToStudentDetail(user);
       onSignInSuccess(user.role, user.name, studentDetail);
       onClose();
@@ -63,6 +64,7 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         return;
       }
 
+      saveActiveRegisteredSession(user);
       const studentDetail = userToStudentDetail(user);
       onSignInSuccess(user.role, user.name, studentDetail);
       onClose();
@@ -84,19 +86,18 @@ export const SignInModal: React.FC<SignInModalProps> = ({
         <div className="text-center space-y-1">
           <div className="relative inline-block mx-auto mb-2 group">
             <div className="absolute -inset-1.5 bg-gradient-to-r from-cyan-500/30 to-amber-500/30 rounded-2xl blur-md opacity-75 group-hover:opacity-100 transition pointer-events-none animate-pulse-glow" />
-            <div className="cyber-logo-container relative w-16 h-16 rounded-2xl p-1 shadow-lg shadow-cyan-500/20">
+            <div className="cyber-logo-container relative w-16 h-16 rounded-2xl p-1 bg-white shadow-lg shadow-cyan-500/20">
               <div className="cyber-scanline" />
               <div className="absolute top-0.5 left-0.5 w-1.5 h-1.5 border-t border-l border-cyan-400 z-20 pointer-events-none" />
               <div className="absolute top-0.5 right-0.5 w-1.5 h-1.5 border-t border-r border-cyan-400 z-20 pointer-events-none" />
               <div className="absolute bottom-0.5 left-0.5 w-1.5 h-1.5 border-b border-l border-amber-400 z-20 pointer-events-none" />
               <div className="absolute bottom-0.5 right-0.5 w-1.5 h-1.5 border-b border-r border-amber-400 z-20 pointer-events-none" />
               <img
-                src="/src/assets/images/ilearnit_logo_1786816502338.jpg"
+                src="/ilearnit-santa-emblem.jpg"
                 alt="iLearnit-365 Logo"
                 referrerPolicy="no-referrer"
-                className="relative z-10 w-full h-full object-cover rounded-xl"
+                className="relative z-10 w-full h-full object-contain rounded-xl"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/50 via-transparent to-transparent pointer-events-none z-10" />
             </div>
           </div>
           <h3 className="font-sora font-bold text-2xl text-[#0B1D3A]">Sign In to iLearnit-365</h3>

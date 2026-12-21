@@ -22,6 +22,7 @@ import { RecentDocumentActivity } from '../services/recentActivityService';
 import { EDUCATIONAL_DOCUMENTS } from '../data/educationalDocuments';
 import { AITransparencyPanel } from './AITransparencyPanel';
 import { saveAIOutputRecord } from '../services/aiTransparencyService';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface StudentPortalProps {
   student: StudentDetail;
@@ -346,14 +347,24 @@ Keep the response clear, encouraging, direct, and under 4 concise sentences.`;
                 <span>Start a lesson</span>
               </button>
               {onNavigateRole && (
-                <button
-                  type="button"
-                  onClick={() => onNavigateRole('jamb_driller')}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
-                >
-                  <Award className="w-3.5 h-3.5" />
-                  <span>JAMB Driller (2000–2025)</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRole('jss2_math')}
+                    className="bg-blue-600 hover:bg-blue-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    <span>JSS2 Math Studio</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigateRole('jamb_driller')}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    <span>JAMB Driller (2000–2025)</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -527,6 +538,8 @@ Keep the response clear, encouraging, direct, and under 4 concise sentences.`;
       {/* TAB CONTENT: DASHBOARD */}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
+          <PWAInstallButton userSignedIn={true} variant="card" />
+
           {/* Latest Campus Announcements Spotlight Banner */}
           {announcements.length > 0 && (
             <div className="bg-gradient-to-r from-[#132C54] via-[#1E3A8A] to-[#0B1D3A] rounded-3xl p-5 text-white shadow-md border border-blue-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

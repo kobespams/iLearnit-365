@@ -1,6 +1,9 @@
 import { CBTExamConfig, CBTGradeLevel, CBTQuestion, CyberLessonCourse, CyberWeeklyLesson } from '../types';
 import { CYBER_SECURITY_CURRICULUM } from './cyberSecurityCurriculum';
 import { CCA_MUSIC_CBT_EXAMS } from './ccaMusicCurriculum';
+import { JSS2_SECOND_TERM_CBT_EXAMS } from './jss2SecondTermMath';
+import { JSS1_MATH_FULL_CBT_EXAMS } from './jss1MathFullPack';
+import { JSS3_MATH_FULL_CBT_EXAMS } from './jss3MathFullPack';
 
 /**
  * Universal CBT Question Bank Registry for iLearnit-365
@@ -73,6 +76,15 @@ export function convertCyberLessonToCBTConfig(
 export const UNIVERSAL_CBT_EXAMS: CBTExamConfig[] = [
   // ==================== CCA MUSIC CBT EXAMS ====================
   ...CCA_MUSIC_CBT_EXAMS,
+
+  // ==================== JSS1 FULL MATHEMATICS CBT BANK (80 Qs) ====================
+  ...JSS1_MATH_FULL_CBT_EXAMS,
+
+  // ==================== JSS2 SECOND TERM MATHEMATICS CBT EXAMS ====================
+  ...JSS2_SECOND_TERM_CBT_EXAMS,
+
+  // ==================== JSS3 FULL MATHEMATICS CBT BANK (94 Qs) ====================
+  ...JSS3_MATH_FULL_CBT_EXAMS,
 
   // ==================== JSS1 MATHEMATICS CBT ====================
   {

@@ -3,6 +3,63 @@ import { recordAuditAction } from './auditTrailService';
 
 const USERS_STORAGE_KEY = 'ilearnit_365_registered_users_v2';
 const AUDIT_STORAGE_KEY = 'ilearnit_365_security_audit_logs_v2';
+const ACTIVE_SESSION_KEY = 'ilearnit_active_registered_session_v1';
+
+export interface ActiveRegisteredSession {
+  userId: string;
+  studentId: string;
+  name: string;
+  email: string;
+  role: 'student' | 'teacher' | 'parent';
+  gradeLevel: string;
+  savedAt: string;
+}
+
+export function getActiveRegisteredSession(): ActiveRegisteredSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ActiveRegisteredSession;
+    return parsed && parsed.userId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveRegisteredSession(user: {
+  id?: string;
+  studentId?: string;
+  name?: string;
+  email?: string;
+  role?: 'student' | 'teacher' | 'parent';
+  gradeLevel?: string;
+}): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload: ActiveRegisteredSession = {
+      userId: user.id || user.studentId || 'USR-ACTIVE',
+      studentId: user.studentId || 'i365-MEM',
+      name: user.name || 'Registered User',
+      email: user.email || '',
+      role: user.role || 'student',
+      gradeLevel: user.gradeLevel || 'JSS2',
+      savedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearActiveRegisteredSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 // Baseline registered starter profiles for immediate application readiness
 const SEED_USERS: RegisteredUser[] = [

@@ -13,6 +13,7 @@ import {
 import { JSSLevel, JSSLessonTopic } from '../types';
 import { JSS_ALL_SUBJECTS_SYLLABUS, JSSClassSubjectEntry } from '../data/jssAllSubjectsSyllabus';
 import { JSSMathExplorer } from './JSSMathExplorer';
+import { JSS2MathInteractiveStudio } from './JSS2MathInteractiveStudio';
 import {
   isPackSavedOffline,
   savePackOffline,
@@ -30,7 +31,7 @@ export const JSSAllSubjectsExplorer: React.FC<JSSAllSubjectsExplorerProps> = ({
   onAssignSubjectToClass,
   onAssignToClass,
 }) => {
-  const [viewMode, setViewMode] = useState<'all_subjects' | 'math_voice_tutor'>('all_subjects');
+  const [viewMode, setViewMode] = useState<'all_subjects' | 'math_voice_tutor' | 'jss2_math_studio'>('all_subjects');
   const [selectedLevel, setSelectedLevel] = useState<JSSLevel>(defaultLevel);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedTerm, setSelectedTerm] = useState<'all' | 1 | 2 | 3>('all');
@@ -115,6 +116,40 @@ export const JSSAllSubjectsExplorer: React.FC<JSSAllSubjectsExplorerProps> = ({
     );
   }
 
+  if (viewMode === 'jss2_math_studio') {
+    return (
+      <div className="space-y-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setViewMode('all_subjects')}
+            className="px-4 py-2 rounded-xl bg-[#0B1D3A] hover:bg-[#132C54] text-white text-xs font-sora font-bold cursor-pointer inline-flex items-center gap-2"
+          >
+            <Layers className="w-4 h-4 text-amber-300" />
+            <span>← Back to All JSS 1–3 Subjects (New NERDC Syllabus)</span>
+          </button>
+        </div>
+        <JSS2MathInteractiveStudio
+          onAssignToClass={(topicTitle) => {
+            if (onAssignToClass) {
+              onAssignToClass({
+                id: 'jss2-t2-studio',
+                file: 'JSS2_Mathematics_Second_Term_Notes_and_Questions_450ed564.md',
+                title: topicTitle,
+                level: 'JSS2',
+                summary: topicTitle,
+                keyFormulas: [],
+                workedExamples: [],
+                teacherGuide: topicTitle,
+                practiceQuestions: [],
+              });
+            }
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
       {/* Header Banner */}
@@ -137,11 +172,19 @@ export const JSSAllSubjectsExplorer: React.FC<JSSAllSubjectsExplorerProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => setViewMode('math_voice_tutor')}
+              onClick={() => setViewMode('jss2_math_studio')}
               className="bg-amber-400 hover:bg-amber-300 text-[#0B1D3A] font-sora font-extrabold text-xs px-4 py-3 rounded-xl transition flex items-center gap-2 cursor-pointer shadow-md"
             >
-              <Calculator className="w-4 h-4" />
-              <span>Interactive JSS Math Voice Tutor</span>
+              <Sparkles className="w-4 h-4" />
+              <span>JSS2 Math Interactive Studio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('math_voice_tutor')}
+              className="bg-white/15 hover:bg-white/25 text-white font-sora font-bold text-xs px-4 py-3 rounded-xl transition flex items-center gap-2 cursor-pointer"
+            >
+              <Calculator className="w-4 h-4 text-amber-300" />
+              <span>All JSS1–3 Math Voice Tutor</span>
             </button>
           </div>
         </div>
@@ -167,6 +210,43 @@ export const JSSAllSubjectsExplorer: React.FC<JSSAllSubjectsExplorerProps> = ({
               </button>
             );
           })}
+        </div>
+
+        {/* Newly Updated Full Notes & Question Bank Downloads */}
+        <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="font-mono font-bold uppercase text-amber-300 mr-1">Updated Full Packs:</span>
+          <a
+            href="/assets/aistudio/JSS1_Mathematics_Full_Notes_and_Exercises_46b8d913.md"
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/15 transition"
+          >
+            JSS1 Math Notes &amp; 80 Qs (.md)
+          </a>
+          <a
+            href="/assets/aistudio/JSS2_Mathematics_Second_Term_Notes_and_Questions_450ed564.md"
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/15 transition"
+          >
+            JSS2 Math Term 2 Notes (.md)
+          </a>
+          <a
+            href="/assets/aistudio/JSS3_Mathematics_Notes_and_Questions_8accb881.md"
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/15 transition"
+          >
+            JSS3 Math All Terms &amp; 94 Qs (.md)
+          </a>
+          <a
+            href="/assets/aistudio/Cultural_and_Creative_Arts_JSS1_to_JSS3_Notes_and_Questions_caebaf00.md"
+            target="_blank"
+            rel="noreferrer"
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold border border-white/15 transition"
+          >
+            CCA JSS1–3 · 37 Topics &amp; 91 Qs (.md)
+          </a>
         </div>
       </section>
 
@@ -294,6 +374,17 @@ export const JSSAllSubjectsExplorer: React.FC<JSSAllSubjectsExplorerProps> = ({
                   >
                     <Send className="w-3.5 h-3.5 text-amber-300" />
                     <span>Assign to Class</span>
+                  </button>
+                )}
+
+                {activeSubject.subjectName === 'Mathematics' && selectedLevel === 'JSS2' && (
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('jss2_math_studio')}
+                    className="px-3.5 py-2 rounded-xl text-xs font-sora font-bold bg-amber-400 hover:bg-amber-300 text-[#0B1D3A] transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Launch JSS2 Presentation &amp; Labs</span>
                   </button>
                 )}
 

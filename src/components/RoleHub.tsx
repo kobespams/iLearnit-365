@@ -5,22 +5,19 @@ import {
   Award,
   Sparkles,
   ArrowRight,
-  ShieldCheck,
   GraduationCap,
   Users,
-  CheckCircle2,
   KeyRound,
   UserPlus,
   Play,
   Plus,
   Search,
   WifiOff,
-  Lock,
   Bot,
 } from 'lucide-react';
 
 interface RoleHubProps {
-  onSelectRole: (role: UserRole, options?: { demo?: boolean; openCreateClass?: boolean; quickSample?: boolean }) => void;
+  onSelectRole: (role: UserRole, options?: { openCreateClass?: boolean; quickSample?: boolean }) => void;
 }
 
 const SAMPLE_QUESTIONS = [
@@ -60,13 +57,13 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
 
   return (
     <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-10">
-      {/* 1. HERO + UNDER-60-SECOND TRY-IT-FIRST ONBOARDING */}
+      {/* 1. HERO + SEPARATE 60-SECOND TRY-IT-FIRST ONBOARDING */}
       <section className="bg-[#0B1D3A] text-slate-100 rounded-3xl p-6 sm:p-10 border border-blue-500/30 shadow-xl">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <div className="lg:col-span-6 space-y-5">
             <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-amber-300 font-bold">
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Nigerian Curriculum · JAMB 2000–2025 · Offline-Ready</span>
+              <span>Nigerian Curriculum · JAMB 2000–2025 · Offline App</span>
             </div>
 
             <h1 className="font-sora font-extrabold text-3xl sm:text-5xl text-white leading-tight">
@@ -74,17 +71,17 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
             </h1>
 
             <p className="text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
-              Try a 60-second lesson or JAMB UTME question before signing up. Built for fast loading on Nigerian 3G networks with transparent AI explanations and teacher oversight.
+              Try a 60-second lesson or JAMB UTME question before signing up. Built for fast loading on any global/Nigeria networks with transparent AI explanations and teacher oversight.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={() => onSelectRole('jamb_driller', { quickSample: true })}
+                onClick={() => onSelectRole('free_preview')}
                 className="bg-amber-400 hover:bg-amber-300 text-[#0B1D3A] font-sora font-extrabold text-xs sm:text-sm px-5 py-3.5 rounded-2xl transition shadow-md flex items-center gap-2 cursor-pointer"
               >
                 <Play className="w-4 h-4" />
-                <span>Try 60-Second JAMB Drill (No Sign-Up)</span>
+                <span>Free 60s Lesson / JAMB Preview</span>
               </button>
 
               <button
@@ -93,7 +90,7 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
                 className="bg-blue-600 hover:bg-blue-500 text-white font-sora font-bold text-xs sm:text-sm px-5 py-3.5 rounded-2xl transition flex items-center gap-2 cursor-pointer"
               >
                 <UserPlus className="w-4 h-4" />
-                <span>Create Free Account</span>
+                <span>Register Account</span>
               </button>
 
               <button
@@ -108,22 +105,15 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
 
             <div className="flex flex-wrap items-center gap-5 pt-2 text-xs text-slate-200">
               <span className="flex items-center gap-1.5">
-                <WifiOff className="w-4 h-4 text-emerald-400" aria-hidden="true" /> Offline Study Packs
+                <WifiOff className="w-4 h-4 text-emerald-400" aria-hidden="true" /> Offline Device Mode for Registered Users
               </span>
               <span className="flex items-center gap-1.5">
-                <Bot className="w-4 h-4 text-blue-300" aria-hidden="true" /> Teacher-Reviewed AI
+                <Bot className="w-4 h-4 text-blue-300" aria-hidden="true" /> Transparent AI &amp; Teacher Oversight
               </span>
-              <button
-                type="button"
-                onClick={() => onSelectRole('privacy_center')}
-                className="flex items-center gap-1.5 text-emerald-300 hover:text-white underline cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" /> NDPA · COPPA · GDPR Privacy
-              </button>
             </div>
           </div>
 
-          {/* Interactive 60-Second Sample Lesson Card */}
+          {/* Interactive 60-Second Sample Preview Card */}
           <div className="lg:col-span-6 bg-slate-900/90 border border-white/15 rounded-3xl p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-mono font-bold uppercase tracking-wider text-amber-300">
@@ -188,18 +178,32 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
                 <p className="leading-relaxed">{activeSample.explanation}</p>
               </div>
             )}
+
+            <div className="pt-1 flex items-center justify-between gap-3 border-t border-white/10">
+              <span className="text-[11px] text-slate-300">
+                Full portals unlock immediately after registration.
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectRole('free_preview')}
+                className="text-xs font-sora font-bold text-amber-300 hover:text-amber-200 underline flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <span>Open Full 60s Preview</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* 2. CLEAR ROLE ENTRY POINTS (Students, Teachers, Parents) */}
+      {/* 2. CLEAR ROLE ENTRY POINTS (Requires Registration on Server Website Application) */}
       <section className="space-y-4">
         <div>
           <h2 className="font-sora font-extrabold text-2xl text-[#0B1D3A] dark:text-white">
-            Choose Your Role to Begin
+            Registered Portals by Role
           </h2>
           <p className="text-xs sm:text-sm text-[#4C5A75] dark:text-slate-300">
-            Separate workspaces tailored to what students, teachers, and parents need first.
+            Register once to unlock full learning portals, JSS2 interactive math labs, TestDriller CBT exams, and offline device mode.
           </p>
         </div>
 
@@ -214,13 +218,13 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
                 For Students
               </h3>
               <p className="text-xs sm:text-sm text-[#4C5A75] dark:text-slate-300 leading-relaxed">
-                Follow lessons matched to your class level (JSS, SSS, or JAMB UTME), save study packs offline, and get transparent AI tutoring.
+                Follow interactive JSS1–3, JSS2 Second Term Math, SSS &amp; JAMB UTME lessons, install the offline app, and get transparent AI tutoring.
               </p>
             </div>
             <div className="space-y-2">
               <button
                 type="button"
-                onClick={() => onSelectRole('student', { demo: true })}
+                onClick={() => onSelectRole('student')}
                 className="w-full bg-[#0B1D3A] hover:bg-[#132C54] text-white font-sora font-bold text-xs py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
               >
                 <BookOpen className="w-4 h-4 text-amber-300" />
@@ -229,10 +233,10 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
               </button>
               <button
                 type="button"
-                onClick={() => onSelectRole('jamb_driller')}
+                onClick={() => onSelectRole('jss2_math')}
                 className="w-full bg-blue-50 dark:bg-blue-950/50 hover:bg-blue-100 text-blue-900 dark:text-blue-200 border border-blue-200 dark:border-blue-800 font-sora font-semibold text-xs py-2.5 px-4 rounded-xl transition cursor-pointer"
               >
-                Open JAMB Test Driller (2000–2025)
+                Open JSS2 Math Interactive Studio
               </button>
             </div>
           </div>
@@ -247,12 +251,12 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
                 For Teachers &amp; Schools
               </h3>
               <p className="text-xs sm:text-sm text-[#4C5A75] dark:text-slate-300 leading-relaxed">
-                Create classes, assign NERDC syllabus modules, grade submissions, and review or override AI-generated answers before students rely on them.
+                Create classes, assign JSS2 &amp; NERDC syllabus classworks, grade CBT submissions, and review or override AI-generated answers.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => onSelectRole('teacher', { demo: true, openCreateClass: true })}
+              onClick={() => onSelectRole('teacher', { openCreateClass: true })}
               className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-sora font-bold text-xs py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -271,12 +275,12 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
                 For Parents &amp; Guardians
               </h3>
               <p className="text-xs sm:text-sm text-[#4C5A75] dark:text-slate-300 leading-relaxed">
-                Look up your child&apos;s grades with their 4-digit Student PIN, message teachers directly, and manage minor consent under NDPA, COPPA, and GDPR.
+                Look up your child&apos;s grades with their 4-digit Student PIN, review classwork completion, and message teachers directly.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => onSelectRole('parent', { demo: true })}
+              onClick={() => onSelectRole('parent')}
               className="w-full bg-amber-500 hover:bg-amber-600 text-[#0B1D3A] font-sora font-extrabold text-xs py-3 px-4 rounded-xl transition flex items-center justify-center gap-2 cursor-pointer"
             >
               <Search className="w-4 h-4" />
@@ -287,7 +291,7 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
         </div>
       </section>
 
-      {/* 3. JAMB UTME LEARNING CENTER SPOTLIGHT */}
+      {/* 3. JAMB UTME & TESTDRILLER CBT SPOTLIGHT */}
       <section className="bg-white dark:bg-slate-900 border border-[#D8DFEA] dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
@@ -295,71 +299,40 @@ export const RoleHub: React.FC<RoleHubProps> = ({ onSelectRole }) => {
               <Award className="w-4 h-4" /> New Nigerian Education Syllabus (NERDC)
             </div>
             <h2 className="font-sora font-extrabold text-2xl text-[#0B1D3A] dark:text-white">
-              JAMB Learning Center &amp; 2000–2025 Test Driller
+              JAMB Learning Center &amp; TestDriller CBT Suite
             </h2>
             <p className="text-xs sm:text-sm text-[#4C5A75] dark:text-slate-300 leading-relaxed">
-              Compiled JAMB schemes and past questions from 2000 to 2025 across <strong>Science</strong> (Math, Physics, Chemistry, Biology, Computer Studies), <strong>Arts &amp; Humanities</strong> (Literature, Government, CRS, IRS, History), and <strong>Commercial</strong> (Economics, Commerce, Accounting), plus compulsory Use of English.
+              Compiled JAMB schemes and past questions (2000–2025) across <strong>Science</strong>, <strong>Arts &amp; Humanities</strong>, and <strong>Commercial</strong> tracks, plus a redesigned TestDriller-style CBT practice &amp; exam dashboard with JSS2 Mathematics and device offline sync for registered members.
             </p>
             <div className="flex flex-wrap gap-2 text-xs font-semibold">
               <span className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[#0B1D3A] dark:text-slate-200">Science Stream</span>
               <span className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[#0B1D3A] dark:text-slate-200">Arts &amp; Humanities</span>
               <span className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[#0B1D3A] dark:text-slate-200">Commercial Track</span>
-              <span className="px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">Save Offline for 3G</span>
+              <span className="px-3 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">Offline Registered Mode</span>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectRole('jamb_driller')}
-            className="bg-[#0B1D3A] hover:bg-[#132C54] text-white font-sora font-bold text-xs sm:text-sm px-6 py-4 rounded-2xl transition flex items-center gap-2 cursor-pointer shrink-0 shadow-md"
-          >
-            <span>Open JAMB Driller &amp; Scheme</span>
-            <ArrowRight className="w-4 h-4 text-amber-300" />
-          </button>
-        </div>
-      </section>
-
-      {/* 4. TRUST, DATA PROTECTION & AI TRANSPARENCY SUMMARY */}
-      <section className="bg-[#0B1D3A] text-slate-100 rounded-3xl p-6 sm:p-8 border border-blue-500/30 grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 font-sora font-bold text-sm text-white">
-            <Lock className="w-4 h-4 text-emerald-400" />
-            <span>How Student Data Is Protected</span>
+          <div className="flex flex-wrap gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectRole('cbt')}
+              className="bg-blue-600 hover:bg-blue-700 text-white font-sora font-bold text-xs sm:text-sm px-5 py-4 rounded-2xl transition flex items-center gap-2 cursor-pointer shadow-md"
+            >
+              <span>TestDriller CBT</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectRole('jamb_driller')}
+              className="bg-[#0B1D3A] hover:bg-[#132C54] text-white font-sora font-bold text-xs sm:text-sm px-6 py-4 rounded-2xl transition flex items-center gap-2 cursor-pointer shadow-md"
+            >
+              <span>Open JAMB Driller</span>
+              <ArrowRight className="w-4 h-4 text-amber-300" />
+            </button>
           </div>
-          <p className="text-xs text-slate-200 leading-relaxed">
-            Profiles, PINs, and offline lessons stay in isolated browser storage on your device—with zero ad trackers and HTTPS-proxied AI requests.
-          </p>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center gap-2 font-sora font-bold text-sm text-white">
-            <ShieldCheck className="w-4 h-4 text-amber-300" />
-            <span>NDPA · COPPA · GDPR &amp; Minors</span>
-          </div>
-          <p className="text-xs text-slate-200 leading-relaxed">
-            Built for Nigeria&apos;s NDPA (2023), COPPA, and GDPR, with mandatory parent/guardian consent verification for learners under 18.
-          </p>
-        </div>
-
-        <div className="flex flex-col justify-between space-y-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 font-sora font-bold text-sm text-white">
-              <CheckCircle2 className="w-4 h-4 text-blue-300" />
-              <span>Export or Erase Anytime</span>
-            </div>
-            <p className="text-xs text-slate-200 leading-relaxed">
-              Inspect our full privacy policy, export your JSON data, or erase local records in one click.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onSelectRole('privacy_center')}
-            className="w-fit bg-white text-[#0B1D3A] hover:bg-slate-100 font-sora font-bold text-xs px-4 py-2.5 rounded-xl transition cursor-pointer"
-          >
-            Read Privacy Policy &amp; Data Controls
-          </button>
         </div>
       </section>
     </div>
   );
 };
+

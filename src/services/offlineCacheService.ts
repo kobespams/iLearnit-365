@@ -1,7 +1,12 @@
 export interface OfflineStudyPack {
   id: string;
   title: string;
-  category: 'JAMB Scheme' | 'JAMB Past Questions' | 'Curriculum Lesson' | 'JSS Syllabus';
+  category:
+    | 'JAMB Scheme'
+    | 'JAMB Past Questions'
+    | 'Curriculum Lesson'
+    | 'JSS Syllabus'
+    | 'JSS2 Math & CBT';
   stream?: string;
   itemCount: number;
   sizeKB: number;
@@ -75,4 +80,12 @@ export function setLowDataMode(enabled: boolean): void {
     window.localStorage.setItem(LOW_DATA_KEY, enabled ? 'true' : 'false');
     window.dispatchEvent(new CustomEvent('ilearnit:low_data_changed', { detail: enabled }));
   } catch {}
+}
+
+export function downloadRegisteredOfflineBundle(bundleItems: Array<Omit<OfflineStudyPack, 'savedAt' | 'sizeKB'>>): OfflineStudyPack[] {
+  let latest = getOfflinePacks();
+  for (const item of bundleItems) {
+    latest = savePackOffline(item);
+  }
+  return latest;
 }

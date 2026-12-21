@@ -45,7 +45,8 @@ import {
 import { 
   generateRealtimePin, 
   registerNewUser, 
-  userToStudentDetail 
+  userToStudentDetail,
+  saveActiveRegisteredSession,
 } from '../services/authStorage';
 import {
   dispatchRegistrationNotifications,
@@ -253,6 +254,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
         parentalConsentEmail: selectedRole === 'student' && ageBracket !== 'adult' ? parentConsentEmail : undefined,
       });
 
+      saveActiveRegisteredSession(user);
       const receipt = await dispatchRegistrationNotifications(user);
       setEmailDispatchReceipt(receipt);
       setRegisteredUserResult(user);
@@ -290,6 +292,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
 
   const handleLaunchDashboard = () => {
     if (!registeredUserResult) return;
+    saveActiveRegisteredSession(registeredUserResult);
     const studentObj = userToStudentDetail(registeredUserResult);
     onRegistrationComplete(registeredUserResult.role, studentObj);
   };
@@ -347,7 +350,7 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
             <div className="absolute -inset-3 bg-gradient-to-r from-cyan-500/30 via-blue-600/30 to-amber-500/30 rounded-3xl blur-2xl opacity-75 group-hover:opacity-100 transition duration-700 pointer-events-none animate-pulse-glow" />
             
             {/* Cyber Container with Scanline & Neon Glow */}
-            <div className="cyber-logo-container relative w-32 h-32 sm:w-36 sm:h-36 rounded-2xl sm:rounded-3xl shadow-2xl p-1.5 transition-transform duration-300 group-hover:scale-105">
+            <div className="cyber-logo-container relative w-32 h-32 sm:w-36 sm:h-36 rounded-2xl sm:rounded-3xl shadow-2xl p-1.5 bg-white transition-transform duration-300 group-hover:scale-105">
               {/* Scanline Sweep Overlay */}
               <div className="cyber-scanline" />
 
@@ -358,12 +361,11 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
               <div className="absolute bottom-1 right-1 w-2.5 h-2.5 border-b-2 border-r-2 border-amber-400 z-20 pointer-events-none" />
 
               <img
-                src="/src/assets/images/ilearnit_logo_1786816502338.jpg"
+                src="/ilearnit-santa-emblem.jpg"
                 alt="iLearnit-365 Digital Academy Emblem"
                 referrerPolicy="no-referrer"
-                className="relative z-10 w-full h-full object-cover rounded-xl sm:rounded-2xl"
+                className="relative z-10 w-full h-full object-contain rounded-xl sm:rounded-2xl"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none z-10" />
             </div>
 
             <div className="absolute -bottom-2 -right-2 bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-mono text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-lg border border-white/40 flex items-center gap-1 z-30">
@@ -449,9 +451,9 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
             <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 sm:p-6 text-left space-y-4 relative">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg overflow-hidden border border-cyan-400/30 bg-slate-900 p-0.5 shrink-0">
+                  <div className="w-9 h-9 rounded-lg overflow-hidden border border-cyan-400/40 bg-white p-0.5 shrink-0">
                     <img
-                      src="/src/assets/images/ilearnit_logo_1786816502338.jpg"
+                      src="/ilearnit-santa-emblem.jpg"
                       alt="iLearnit-365 emblem"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-contain rounded-md"

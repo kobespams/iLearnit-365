@@ -20,7 +20,8 @@ export type UserRole =
   | 'backend_dashboard'
   | 'module_responses'
   | 'jamb_driller'
-  | 'privacy_center';
+  | 'free_preview'
+  | 'jss2_math';
 export type AppTab = 'workbench' | 'code' | 'vision' | 'notes';
 export type DocumentFileType = 'PDF' | 'DOCX' | 'IMG' | 'TXT';
 

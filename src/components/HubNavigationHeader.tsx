@@ -19,7 +19,7 @@ interface HubNavigationHeaderProps {
 interface HubMeta {
   id: UserRole;
   label: string;
-  category: 'Core Portals' | 'Learning & Labs' | 'Academic Tools' | 'Admin & Enclave';
+  category: 'Core Portals' | 'Learning & Labs' | 'Academic Tools';
   badge?: string;
   icon: React.ComponentType<{ className?: string }>;
   accentColor: string;
@@ -28,20 +28,21 @@ interface HubMeta {
 
 export const ALL_HUBS: HubMeta[] = [
   { id: 'hub', label: 'Main Portals Directory', category: 'Core Portals', icon: LayoutGrid, accentColor: 'text-blue-500' },
+  { id: 'free_preview', label: '60s Free Lesson & UTME Preview', category: 'Core Portals', badge: 'No Sign-Up', icon: Sparkles, accentColor: 'text-amber-500' },
   { id: 'student', label: 'Student Portal', category: 'Core Portals', badge: 'Active Scholar', icon: GraduationCap, accentColor: 'text-blue-400' },
   { id: 'teacher', label: 'Teacher Portal', category: 'Core Portals', badge: 'Educator', icon: Users, accentColor: 'text-purple-400' },
   { id: 'parent', label: 'Parent & Guardian Portal', category: 'Core Portals', badge: 'Guardian', icon: HeartHandshake, accentColor: 'text-amber-400' },
   
+  { id: 'jss2_math', label: 'JSS2 Math Interactive Studio', category: 'Learning & Labs', badge: '2nd Term Live', icon: Calculator, accentColor: 'text-blue-500' },
   { id: 'jamb_driller', label: 'JAMB Scheme & Test Driller (2000–2025)', category: 'Learning & Labs', badge: 'UTME 400', icon: BookOpen, accentColor: 'text-emerald-500' },
   { id: 'study_hub', label: 'Study Hub & E2EE Chat', category: 'Learning & Labs', badge: 'E2EE Secure', icon: Lock, accentColor: 'text-emerald-400' },
   { id: 'jss_math', label: 'JSS 1–3 All Subjects Syllabus', category: 'Learning & Labs', badge: 'NERDC JSS 1–3', icon: BookOpen, accentColor: 'text-indigo-400' },
   { id: 'cyber_security', label: 'Cybersecurity Explorer & Lab', category: 'Learning & Labs', badge: 'Zero-Trust Lab', icon: Terminal, accentColor: 'text-cyan-400' },
-  { id: 'cbt', label: 'National CBT Exam Suite', category: 'Learning & Labs', badge: 'Timed CBT', icon: Sparkles, accentColor: 'text-yellow-400' },
+  { id: 'cbt', label: 'TestDriller CBT Exam Suite', category: 'Learning & Labs', badge: 'Timed CBT', icon: Sparkles, accentColor: 'text-yellow-400' },
   
   { id: 'results', label: 'Academic Results & Transcript Hub', category: 'Academic Tools', badge: 'Official Slip', icon: Award, accentColor: 'text-amber-400' },
   { id: 'cgpa', label: 'CGPA & Honors Projector', category: 'Academic Tools', badge: '5.0 / 4.0 Scale', icon: Calculator, accentColor: 'text-purple-400' },
   { id: 'support', label: 'Support & AI Help Desk', category: 'Academic Tools', badge: '24/7 Live', icon: HelpCircle, accentColor: 'text-rose-400' },
-  { id: 'privacy_center', label: 'Privacy Policy & Minor Consent Center', category: 'Academic Tools', badge: 'NDPA / GDPR', icon: ShieldCheck, accentColor: 'text-emerald-500' },
 ];
 
 export const HubNavigationHeader: React.FC<HubNavigationHeaderProps> = ({
@@ -80,17 +81,6 @@ export const HubNavigationHeader: React.FC<HubNavigationHeaderProps> = ({
     h.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
     h.badge?.toLowerCase().includes(searchQuery.toLowerCase())
   );
-
-  const handleLaunchSeparatePage = (role: UserRole) => {
-    if (onOpenSeparatePage) {
-      onOpenSeparatePage(role);
-    } else {
-      const url = `${window.location.origin}${window.location.pathname}?hub=${role}&mode=standalone`;
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
-  };
-
-  const isBackendHub = ['admin', 'cheal_hub', 'ilearnit_security', 'deployment'].includes(currentRole);
 
   return (
     <div className="bg-white/95 dark:bg-[#0B1528]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 transition-all duration-300 shadow-sm">
@@ -240,20 +230,6 @@ export const HubNavigationHeader: React.FC<HubNavigationHeaderProps> = ({
               <span className="sm:hidden">Responses</span>
             </button>
           )}
-
-          {/* Open Backend / Analytical Hub in Separate Page */}
-          <button
-            onClick={() => handleLaunchSeparatePage(currentRole)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-mono font-bold transition cursor-pointer ${
-              isBackendHub 
-                ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/30'
-                : 'bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-            }`}
-            title={isBackendHub ? "Open this administrative backend in a separate dedicated window" : "Open current hub in a separate browser tab"}
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-indigo-500" />
-            <span className="hidden md:inline">{isBackendHub ? 'Separate Window' : 'Pop-Out'}</span>
-          </button>
 
           {/* Standalone Workstation Indicator (if in standalone mode) */}
           {isStandaloneMode && (
