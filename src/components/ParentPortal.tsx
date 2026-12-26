@@ -7,15 +7,27 @@ import { getRegisteredStudents, updateUserProfile } from '../services/authStorag
 import { AITransparencyPanel } from './AITransparencyPanel';
 import { saveAIOutputRecord } from '../services/aiTransparencyService';
 import { recordAuditAction } from '../services/auditTrailService';
+import { ProfilePhotoAndPermissions } from './ProfilePhotoAndPermissions';
+import { getInitials, isSafeAvatarUrl } from '../services/deviceAndPhotoService';
 
 interface ParentPortalProps {
   child: StudentDetail;
   notes: TeacherNote[];
+  parentAvatar?: string;
+  parentName?: string;
+  onUpdateAvatar?: (avatarDataUrl: string) => void;
 }
 
-export const ParentPortal: React.FC<ParentPortalProps> = ({ child, notes }) => {
+export const ParentPortal: React.FC<ParentPortalProps> = ({
+  child,
+  notes,
+  parentAvatar,
+  parentName,
+  onUpdateAvatar,
+}) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'jss-math' | 'notes' | 'ai-advisor'>('overview');
   const [viewedChild, setViewedChild] = useState<StudentDetail>(child);
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [pinLookup, setPinLookup] = useState('');
   const [lookupNotice, setLookupNotice] = useState<string | null>(null);
   
@@ -156,20 +168,42 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({ child, notes }) => {
       {/* Parent Header */}
       <div className="bg-white border border-[#D8DFEA] rounded-3xl p-6 sm:p-8 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#CC9A2E]/10 text-[#CC9A2E] flex items-center justify-center font-sora font-extrabold text-xl border border-[#CC9A2E]/20">
-            P
+          <div className="shrink-0 text-center">
+            {isSafeAvatarUrl(parentAvatar) ? (
+              <img
+                src={parentAvatar}
+                alt={parentName || viewedChild.parentName || 'Parent'}
+                className="w-14 h-14 rounded-2xl object-cover border-2 border-[#CC9A2E] shadow-sm"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-2xl bg-[#CC9A2E]/10 text-[#CC9A2E] flex items-center justify-center font-sora font-extrabold text-xl border border-[#CC9A2E]/20">
+                {getInitials(parentName || viewedChild.parentName || 'Parent')}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowPhotoModal((v) => !v)}
+              className="mt-1 text-[10px] font-bold text-[#0B1D3A] hover:underline cursor-pointer"
+            >
+              Photo / Perms
+            </button>
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-sora font-bold text-2xl text-[#0B1D3A]">
-                {viewedChild.parentName || 'Parent Account'}
+                {parentName || viewedChild.parentName || 'Parent Account'}
               </h2>
               <span className="bg-[#CC9A2E]/10 text-[#0B1D3A] text-xs font-semibold px-2.5 py-0.5 rounded-full border border-[#CC9A2E]/30">
                 PIN Verified
               </span>
             </div>
             <p className="text-xs text-[#5B6A88] mt-1 flex flex-wrap items-center gap-2">
-              <Users className="w-4 h-4 text-[#CC9A2E]" /> Linked Child: <span className="font-semibold text-[#0B1D3A]">{viewedChild.name}</span> ({viewedChild.gradeLevel})
+              {isSafeAvatarUrl(viewedChild.avatar) ? (
+                <img src={viewedChild.avatar} alt={viewedChild.name} className="w-5 h-5 rounded-full object-cover border border-slate-300" />
+              ) : (
+                <Users className="w-4 h-4 text-[#CC9A2E]" />
+              )}
+              Linked Child: <span className="font-semibold text-[#0B1D3A]">{viewedChild.name}</span> ({viewedChild.gradeLevel})
               <span className="bg-blue-50 text-blue-800 text-[11px] font-mono font-bold px-2 py-0.5 rounded border border-blue-200">
                 PIN: {viewedChild.pin || 'Protected'}
               </span>
@@ -221,6 +255,29 @@ export const ParentPortal: React.FC<ParentPortalProps> = ({ child, notes }) => {
           </button>
         </div>
       </div>
+
+      {showPhotoModal && (
+        <div className="bg-white border border-amber-200 rounded-3xl p-4 shadow-md space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-sora font-bold text-sm text-[#0B1D3A]">
+              Parent Profile Photo &amp; Device Permissions
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowPhotoModal(false)}
+              className="text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <ProfilePhotoAndPermissions
+            name={parentName || viewedChild.parentName || 'Parent'}
+            avatarUrl={parentAvatar}
+            onAvatarChange={(url) => onUpdateAvatar?.(url)}
+            compact
+          />
+        </div>
+      )}
 
       {/* Clear First Action: See my child's progress via 4-digit PIN */}
       <form

@@ -1,5 +1,11 @@
-import { RegisteredUser, SecurityAuditRecord, StudentDetail } from '../types';
+import { RegisteredUser, SecurityAuditRecord, StudentDepartment, StudentDetail, DevicePermissionsState } from '../types';
 import { recordAuditAction } from './auditTrailService';
+import {
+  extractCanonicalClassLevel,
+  inferDepartmentFromGrade,
+  isSafeAvatarUrl,
+  syncDeviceHeartbeatToServer,
+} from './deviceAndPhotoService';
 
 const USERS_STORAGE_KEY = 'ilearnit_365_registered_users_v2';
 const AUDIT_STORAGE_KEY = 'ilearnit_365_security_audit_logs_v2';
@@ -12,6 +18,10 @@ export interface ActiveRegisteredSession {
   email: string;
   role: 'student' | 'teacher' | 'parent';
   gradeLevel: string;
+  avatar?: string;
+  department?: StudentDepartment;
+  isJambCandidate?: boolean;
+  jambSubjects?: string[];
   savedAt: string;
 }
 
@@ -34,6 +44,10 @@ export function saveActiveRegisteredSession(user: {
   email?: string;
   role?: 'student' | 'teacher' | 'parent';
   gradeLevel?: string;
+  avatar?: string;
+  department?: StudentDepartment;
+  isJambCandidate?: boolean;
+  jambSubjects?: string[];
 }): void {
   if (typeof window === 'undefined') return;
   try {
@@ -44,6 +58,11 @@ export function saveActiveRegisteredSession(user: {
       email: user.email || '',
       role: user.role || 'student',
       gradeLevel: user.gradeLevel || 'JSS2',
+      avatar: isSafeAvatarUrl(user.avatar) ? user.avatar : undefined,
+      department: user.department || inferDepartmentFromGrade(user.gradeLevel),
+      isJambCandidate:
+        Boolean(user.isJambCandidate) || extractCanonicalClassLevel(user.gradeLevel) === 'JAMB',
+      jambSubjects: user.jambSubjects,
       savedAt: new Date().toISOString(),
     };
     window.localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(payload));
@@ -155,6 +174,126 @@ const SEED_USERS: RegisteredUser[] = [
       { term: 'Term 1 2026', gpa: 3.65, position: '3rd in Class', totalScore: 348 },
       { term: 'Term 2 2026', gpa: 3.70, position: '3rd in Class', totalScore: 352 },
       { term: 'Term 3 2026', gpa: 3.75, position: '3rd in Class', totalScore: 358 },
+    ],
+  },
+  {
+    id: 'USR-2026-S01',
+    studentId: 'i365-SSS1-4101',
+    pin: '4101',
+    recoveryKey: 'SEC-4101-S101',
+    name: 'Kemi Adeyemi',
+    email: 'kemi.adeyemi@ilearnit365.edu',
+    role: 'student',
+    avatar: 'https://images.unsplash.com/photo-1524504388940-b1c1722653e1?auto=format&fit=crop&q=80&w=250',
+    gradeLevel: 'SSS1 - Science Department',
+    department: 'Science',
+    isJambCandidate: false,
+    gpa: 3.86,
+    attendance: '98.0%',
+    streakDays: 9,
+    schoolName: 'Federal Academy of Science & Technology',
+    registrationTimestamp: '2026-08-12T09:00:00.000Z',
+    securityVerified: true,
+    conductRemarks: 'Strong laboratory work in Physics and Chemistry.',
+    subjects: [
+      { name: 'Mathematics', score: 92, letter: 'A' },
+      { name: 'Physics', score: 90, letter: 'A' },
+      { name: 'Chemistry', score: 89, letter: 'B+' },
+      { name: 'Biology', score: 91, letter: 'A-' },
+      { name: 'Use of English', score: 87, letter: 'B+' },
+    ],
+    termPerformance: [
+      { term: 'Term 1 2026', gpa: 3.86, position: '2nd in Science', totalScore: 449 },
+    ],
+  },
+  {
+    id: 'USR-2026-S02',
+    studentId: 'i365-SSS2-5202',
+    pin: '5202',
+    recoveryKey: 'SEC-5202-C202',
+    name: 'Tunde Balogun',
+    email: 'tunde.balogun@ilearnit365.edu',
+    role: 'student',
+    avatar: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=250',
+    gradeLevel: 'SSS2 - Commercial Department',
+    department: 'Commercial',
+    isJambCandidate: false,
+    gpa: 3.81,
+    attendance: '96.5%',
+    streakDays: 7,
+    schoolName: 'Crown Heights International College',
+    registrationTimestamp: '2026-08-14T11:20:00.000Z',
+    securityVerified: true,
+    conductRemarks: 'Excellent analytical accuracy in Financial Accounting and Economics.',
+    subjects: [
+      { name: 'Financial Accounting', score: 94, letter: 'A' },
+      { name: 'Economics', score: 91, letter: 'A-' },
+      { name: 'Commerce', score: 89, letter: 'B+' },
+      { name: 'Mathematics', score: 86, letter: 'B' },
+      { name: 'Use of English', score: 88, letter: 'B+' },
+    ],
+    termPerformance: [
+      { term: 'Term 1 2026', gpa: 3.81, position: '1st in Commercial', totalScore: 448 },
+    ],
+  },
+  {
+    id: 'USR-2026-S03',
+    studentId: 'i365-SSS3-6303',
+    pin: '6303',
+    recoveryKey: 'SEC-6303-A303',
+    name: 'Ngozi Nwosu',
+    email: 'ngozi.nwosu@ilearnit365.edu',
+    role: 'student',
+    avatar: 'https://images.unsplash.com/photo-1531123897727-8f129e1688ce?auto=format&fit=crop&q=80&w=250',
+    gradeLevel: 'SSS3 - Arts & Humanities Department',
+    department: 'Arts & Humanities',
+    isJambCandidate: false,
+    gpa: 3.91,
+    attendance: '99.0%',
+    streakDays: 16,
+    schoolName: 'St. Gregory Science College',
+    registrationTimestamp: '2026-08-15T08:40:00.000Z',
+    securityVerified: true,
+    conductRemarks: 'Outstanding debating skills and top performance in Literature & Government.',
+    subjects: [
+      { name: 'Literature in English', score: 95, letter: 'A+' },
+      { name: 'Government', score: 93, letter: 'A' },
+      { name: 'Christian Religious Studies (CRS)', score: 91, letter: 'A-' },
+      { name: 'History', score: 90, letter: 'A' },
+      { name: 'Use of English', score: 94, letter: 'A' },
+    ],
+    termPerformance: [
+      { term: 'Term 1 2026', gpa: 3.91, position: '1st in Arts', totalScore: 463 },
+    ],
+  },
+  {
+    id: 'USR-2026-J01',
+    studentId: 'i365-JAMB-2026',
+    pin: '2026',
+    recoveryKey: 'SEC-2026-UTME',
+    name: 'Ibrahim Musa',
+    email: 'ibrahim.musa@ilearnit365.edu',
+    role: 'student',
+    avatar: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&q=80&w=250',
+    gradeLevel: 'JAMB Candidate - Science Track',
+    department: 'Science',
+    isJambCandidate: true,
+    jambSubjects: ['Use of English', 'Mathematics', 'Physics', 'Chemistry'],
+    gpa: 3.96,
+    attendance: '99.4%',
+    streakDays: 28,
+    schoolName: 'iLearnit-365 UTME Intensive Cohort',
+    registrationTimestamp: '2026-08-18T10:00:00.000Z',
+    securityVerified: true,
+    conductRemarks: 'Registered JAMB UTME candidate targeting Medicine & Engineering benchmark (320+ score).',
+    subjects: [
+      { name: 'Use of English', score: 91, letter: 'A-' },
+      { name: 'Mathematics', score: 95, letter: 'A+' },
+      { name: 'Physics', score: 93, letter: 'A' },
+      { name: 'Chemistry', score: 92, letter: 'A' },
+    ],
+    termPerformance: [
+      { term: 'UTME Mock 1 2026', gpa: 3.96, position: '324 / 400 Est.', totalScore: 324 },
     ],
   },
   {
@@ -394,6 +533,11 @@ export function userToStudentDetail(user: RegisteredUser): StudentDetail {
     parentalConsentVerified: user.parentalConsentVerified,
     parentalConsentEmail: user.parentalConsentEmail,
     consentCode: user.consentCode,
+    department: user.department || inferDepartmentFromGrade(user.gradeLevel),
+    isJambCandidate:
+      Boolean(user.isJambCandidate) || extractCanonicalClassLevel(user.gradeLevel) === 'JAMB',
+    jambSubjects: user.jambSubjects,
+    devicePermissions: user.devicePermissions,
     subjects: user.subjects,
     termPerformance: user.termPerformance,
   };
@@ -481,6 +625,11 @@ export interface RegisterUserInput {
   ageBracket?: 'under_13' | '13_to_17' | 'adult';
   parentalConsentVerified?: boolean;
   parentalConsentEmail?: string;
+  avatar?: string;
+  department?: StudentDepartment;
+  isJambCandidate?: boolean;
+  jambSubjects?: string[];
+  devicePermissions?: DevicePermissionsState;
 }
 
 /**
@@ -491,8 +640,17 @@ export function registerNewUser(input: RegisterUserInput): { user: RegisteredUse
   
   const pin = input.providedPin && input.providedPin.length === 4 ? input.providedPin : generateRealtimePin();
   const recoveryKey = generateRecoveryKey();
-  const studentId = generateIdCode(input.role);
+  const isJamb =
+    Boolean(input.isJambCandidate) || extractCanonicalClassLevel(input.gradeLevel) === 'JAMB';
+  const studentId = isJamb
+    ? `i365-JAMB-${Math.floor(1000 + Math.random() * 9000)}`
+    : generateIdCode(input.role);
   const now = new Date().toISOString();
+  const safeAvatar = isSafeAvatarUrl(input.avatar)
+    ? input.avatar!
+    : `https://images.unsplash.com/photo-${input.role === 'teacher' ? '1573496359142-b8d87734a5a2' : '1534528741775-53994a69daeb'}?auto=format&fit=crop&q=80&w=250`;
+  const resolvedDepartment: StudentDepartment =
+    input.department || inferDepartmentFromGrade(input.gradeLevel);
   
   const defaultSubjects = input.selectedSubjects && input.selectedSubjects.length > 0
     ? input.selectedSubjects.map(subName => ({ name: subName, score: 92, letter: 'A' }))
@@ -512,8 +670,12 @@ export function registerNewUser(input: RegisterUserInput): { user: RegisteredUse
     name: input.name.trim(),
     email: input.email.trim().toLowerCase(),
     role: input.role,
-    avatar: `https://images.unsplash.com/photo-${input.role === 'teacher' ? '1573496359142-b8d87734a5a2' : '1534528741775-53994a69daeb'}?auto=format&fit=crop&q=80&w=250`,
+    avatar: safeAvatar,
     gradeLevel: input.gradeLevel || (input.role === 'teacher' ? 'Faculty Instructor' : 'JSS1 - Foundation Track'),
+    department: resolvedDepartment,
+    isJambCandidate: isJamb,
+    jambSubjects: isJamb ? (input.jambSubjects || input.selectedSubjects || []) : undefined,
+    devicePermissions: input.devicePermissions,
     gpa: 3.90,
     attendance: '100%',
     streakDays: 1,
@@ -546,12 +708,15 @@ export function registerNewUser(input: RegisterUserInput): { user: RegisteredUse
   users.unshift(newUser);
   setStoredJson(USERS_STORAGE_KEY, users);
 
+  // Best-effort device registration heartbeat to server monitoring
+  syncDeviceHeartbeatToServer(newUser);
+
   recordAuditEvent({
     userId: newUser.id,
     userName: newUser.name,
     userRole: newUser.role.toUpperCase(),
     action: 'REGISTRATION_COMPLETED',
-    details: `User registered successfully with assigned ID: ${studentId} and real-time PIN allocation.`,
+    details: `User registered successfully with assigned ID: ${studentId} (${resolvedDepartment}${isJamb ? ', JAMB' : ''}).`,
     ipMask: '127.0.0.1 (Verified)',
     status: 'SUCCESS',
   });
@@ -564,7 +729,7 @@ export function registerNewUser(input: RegisterUserInput): { user: RegisteredUse
     actorRole: newUser.role.toUpperCase(),
     targetResource: `${newUser.role} Registry (${newUser.gradeLevel})`,
     status: 'SUCCESS',
-    details: `Assigned ID ${studentId} • Email: ${newUser.email} • Parental Consent: ${newUser.parentalConsentVerified ? 'Verified' : 'Pending'}`,
+    details: `Assigned ID ${studentId} • Dept: ${resolvedDepartment} • Email: ${newUser.email} • Photo: ${input.avatar ? 'Real photo attached' : 'Default'}`,
   });
 
   return { user: newUser, pin, recoveryKey };
@@ -672,3 +837,19 @@ export function updateUserProfile(userId: string, updates: Partial<RegisteredUse
 
   return updated;
 }
+
+/**
+ * Look up a registered user strictly by their Registration ID (studentId or internal id)
+ * for CBT Examination verification and class-level identification.
+ */
+export function findRegisteredUserByRegistrationId(regIdInput: string): RegisteredUser | undefined {
+  const clean = regIdInput.trim().toLowerCase();
+  if (!clean) return undefined;
+  const users = getRegisteredUsers();
+  return users.find(
+    (u) =>
+      u.studentId.toLowerCase() === clean ||
+      u.id.toLowerCase() === clean
+  );
+}
+

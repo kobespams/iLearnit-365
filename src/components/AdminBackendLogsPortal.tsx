@@ -28,6 +28,15 @@ import {
   Clock,
   Copy,
   Check,
+  Link2,
+  X,
+  Monitor,
+  Smartphone,
+  Tablet,
+  Camera,
+  Mic,
+  Bell,
+  HardDrive,
 } from 'lucide-react';
 import { getRegisteredUsers, getAuditLogs } from '../services/authStorage';
 import {
@@ -36,8 +45,14 @@ import {
   AuditTrailRecord,
 } from '../services/auditTrailService';
 import { getAIOutputRecords } from '../services/aiTransparencyService';
-import { Admin3FASession, get3FAAuditLogs } from '../services/admin3FAService';
+import { Admin3FASession, get3FAAuditLogs, getAdminAuthHeaders } from '../services/admin3FAService';
 import { maskEmail, maskName, maskPhone, maskPin } from '../services/developerPrivacyService';
+import {
+  isSafeAvatarUrl,
+  getInitials,
+  extractCanonicalClassLevel,
+  isJambUser,
+} from '../services/deviceAndPhotoService';
 import {
   fetchAdminEmailStatus,
   fetchAdminEmailLogs,
@@ -50,7 +65,12 @@ import {
   ServerPublicActivityEntry,
   ServerRegisteredUserEntry,
 } from '../services/emailAndActivityService';
-import { RegisteredUser, SecurityAuditRecord, AIOutputRecord } from '../types';
+import {
+  RegisteredUser,
+  RegisteredDeviceRecord,
+  SecurityAuditRecord,
+  AIOutputRecord,
+} from '../types';
 import AdminDashboard from './AdminDashboard';
 import { ChealSecureHub } from './ChealSecureHub';
 import { ILearnitSecurityCenter } from './ILearnitSecurityCenter';
@@ -65,6 +85,7 @@ interface AdminBackendLogsPortalProps {
 type LogMonitorTab = 'all' | 'student' | 'teacher' | 'parent' | 'ai_security';
 type ConsoleSection =
   | 'logs_monitor'
+  | 'users_devices'
   | 'email_server'
   | 'privacy_compliance'
   | 'master_vault'
@@ -124,8 +145,86 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
   );
   const [linkCopied, setLinkCopied] = useState(false);
 
+  // Custom Private Backend Link Manager state (Admin Bearer Protected)
+  const [showCustomLinkModal, setShowCustomLinkModal] = useState(false);
+  const [portalSlugInput, setPortalSlugInput] = useState('');
+  const [portalTokenInput, setPortalTokenInput] = useState('');
+  const [showPortalToken, setShowPortalToken] = useState(false);
+  const [portalLinkInfo, setPortalLinkInfo] = useState<{
+    slug: string;
+    token: string;
+    path: string;
+    updatedAt: string;
+    envPinnedSlug: boolean;
+    envPinnedToken: boolean;
+  } | null>(null);
+  const [portalLinkSaving, setPortalLinkSaving] = useState(false);
+  const [portalLinkFeedback, setPortalLinkFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const loadPortalLinkConfig = async () => {
+    try {
+      const headers = getAdminAuthHeaders();
+      if (!headers.Authorization) return;
+      const res = await fetch('/api/admin/portal-link', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      setPortalLinkInfo(data);
+      setPortalSlugInput(data.slug || '');
+      setPortalTokenInput(data.token || '');
+    } catch {
+      // Ignore transient network errors
+    }
+  };
+
+  const handleOpenCustomLinkModal = () => {
+    setPortalLinkFeedback(null);
+    setShowCustomLinkModal(true);
+    loadPortalLinkConfig();
+  };
+
+  const handleSaveCustomLink = async (regenerateToken = false) => {
+    setPortalLinkSaving(true);
+    setPortalLinkFeedback(null);
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...getAdminAuthHeaders(),
+      };
+      const res = await fetch('/api/admin/portal-link', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          slug: portalSlugInput.trim().toLowerCase(),
+          token: regenerateToken ? undefined : portalTokenInput.trim(),
+          regenerateToken,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPortalLinkFeedback({ ok: false, text: data.error || 'Could not update custom backend link.' });
+        return;
+      }
+      setPortalLinkInfo(data);
+      setPortalSlugInput(data.slug);
+      setPortalTokenInput(data.token);
+      if (typeof window !== 'undefined' && data.path) {
+        window.history.replaceState(null, '', data.path);
+      }
+      setPortalLinkFeedback({
+        ok: true,
+        text: 'Custom backend link updated! The previous URL now returns 404. Save/bookmark the new URL below.',
+      });
+    } catch {
+      setPortalLinkFeedback({ ok: false, text: 'Network error while saving custom backend link.' });
+    } finally {
+      setPortalLinkSaving(false);
+    }
+  };
+
   const handleCopyBackendLink = async () => {
-    const backendUrl = window.location.href.split('#')[0];
+    const backendUrl = portalLinkInfo?.path
+      ? `${window.location.origin}${portalLinkInfo.path}`
+      : window.location.href.split('#')[0];
     try {
       await navigator.clipboard.writeText(backendUrl);
       setLinkCopied(true);
@@ -139,7 +238,11 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
   const [emailStatus, setEmailStatus] = useState<ServerEmailStatus | null>(null);
   const [emailLogs, setEmailLogs] = useState<ServerEmailLogEntry[]>([]);
   const [serverUsers, setServerUsers] = useState<ServerRegisteredUserEntry[]>([]);
+  const [serverDevices, setServerDevices] = useState<RegisteredDeviceRecord[]>([]);
   const [serverActivities, setServerActivities] = useState<ServerPublicActivityEntry[]>([]);
+  const [udSearch, setUdSearch] = useState('');
+  const [udRoleFilter, setUdRoleFilter] = useState<'ALL' | 'student' | 'teacher' | 'parent'>('ALL');
+  const [udClassFilter, setUdClassFilter] = useState<'ALL' | 'JSS1' | 'JSS2' | 'JSS3' | 'SSS1' | 'SSS2' | 'SSS3' | 'JAMB'>('ALL');
   const [emailDirFilter, setEmailDirFilter] = useState<'ALL' | 'ADMIN_ALERT' | 'USER_FEEDBACK' | 'ADMIN_OUTREACH'>('ALL');
   const [smtpVerifyResult, setSmtpVerifyResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isVerifyingSmtp, setIsVerifyingSmtp] = useState(false);
@@ -177,6 +280,7 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
       if (logsRes) setEmailLogs(logsRes.logs);
       if (regRes) {
         setServerUsers(regRes.users);
+        setServerDevices(Array.isArray(regRes.devices) ? regRes.devices : []);
         setServerActivities(regRes.activityLogs);
       }
     };
@@ -282,7 +386,8 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
 
     serverUsers.forEach((su) => {
       const key = su.email.toLowerCase();
-      if (!userByKey.has(key)) {
+      const existing = userByKey.get(key);
+      if (!existing) {
         userByKey.set(key, {
           id: su.id,
           studentId: su.studentId,
@@ -291,8 +396,13 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
           name: su.name,
           email: su.email,
           role: su.role,
-          avatar: '',
+          avatar: su.avatar && isSafeAvatarUrl(su.avatar) ? su.avatar : '',
           gradeLevel: su.gradeLevel,
+          department: su.department,
+          isJambCandidate: su.isJambCandidate,
+          jambSubjects: su.jambSubjects,
+          devicePermissions: su.devicePermissions,
+          lastDeviceId: su.lastDeviceId,
           gpa: 3.9,
           attendance: '100%',
           streakDays: 1,
@@ -309,6 +419,21 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
           conductRemarks: 'Synced with secured backend registry.',
           subjects: [],
           termPerformance: [],
+        });
+      } else {
+        userByKey.set(key, {
+          ...existing,
+          avatar:
+            (existing.avatar && isSafeAvatarUrl(existing.avatar) ? existing.avatar : '') ||
+            (su.avatar && isSafeAvatarUrl(su.avatar) ? su.avatar : ''),
+          department: existing.department || su.department,
+          isJambCandidate: existing.isJambCandidate ?? su.isJambCandidate,
+          jambSubjects:
+            existing.jambSubjects && existing.jambSubjects.length > 0
+              ? existing.jambSubjects
+              : su.jambSubjects,
+          devicePermissions: su.devicePermissions || existing.devicePermissions,
+          lastDeviceId: su.lastDeviceId || existing.lastDeviceId,
         });
       }
     });
@@ -565,7 +690,16 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
               title="Copy private secure backend URL"
             >
               {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5 text-amber-200" />}
-              <span>{linkCopied ? 'Link Copied' : 'Copy Backend Link'}</span>
+              <span>{linkCopied ? 'Link Copied' : 'Copy Link'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenCustomLinkModal}
+              className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-semibold text-amber-200 flex items-center gap-1.5 cursor-pointer transition"
+              title="Customize secret backend URL prefix & token"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Custom Link</span>
             </button>
             <button
               type="button"
@@ -626,6 +760,7 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
         <div className="max-w-7xl mx-auto mt-4 pt-3 border-t border-slate-700/70 flex flex-wrap items-center gap-2 text-xs">
           {[
             { id: 'logs_monitor' as const, label: 'Students / Teachers / Parents Logs', icon: Activity },
+            { id: 'users_devices' as const, label: `Users & Devices (${users.length} / ${serverDevices.length})`, icon: Monitor },
             { id: 'email_server' as const, label: 'Email Server & Outreach (ilearnit365@gmail.com)', icon: Mail },
             { id: 'privacy_compliance' as const, label: 'Privacy Policy & Data Controls', icon: ShieldCheck },
             { id: 'master_vault' as const, label: 'Registrar Master Vault', icon: Users },
@@ -671,6 +806,422 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
         {activeSection === 'cloud_deploy' && (
           <NetlifyCloudDeploymentHub onNavigateRole={() => setActiveSection('logs_monitor')} />
         )}
+
+        {/* REGISTERED USERS & DEVICES MONITORING CONSOLE */}
+        {activeSection === 'users_devices' && (() => {
+          const onlineDevicesCount = serverDevices.filter((d) => d.online).length;
+          const q = udSearch.trim().toLowerCase();
+          const filteredUsersList = users.filter((u) => {
+            if (udRoleFilter !== 'ALL' && u.role !== udRoleFilter) return false;
+            if (udClassFilter !== 'ALL') {
+              if (u.role !== 'student') return false;
+              if (udClassFilter === 'JAMB') {
+                if (!isJambUser(u)) return false;
+              } else {
+                const canon = extractCanonicalClassLevel(u.gradeLevel || '');
+                if (canon !== udClassFilter) return false;
+              }
+            }
+            if (!q) return true;
+            return (
+              u.name.toLowerCase().includes(q) ||
+              u.email.toLowerCase().includes(q) ||
+              u.studentId.toLowerCase().includes(q) ||
+              (u.gradeLevel || '').toLowerCase().includes(q) ||
+              (u.department || '').toLowerCase().includes(q) ||
+              (u.schoolName || '').toLowerCase().includes(q)
+            );
+          });
+
+          const filteredDevicesList = serverDevices.filter((d) => {
+            if (udRoleFilter !== 'ALL' && d.userRole !== udRoleFilter) return false;
+            if (udClassFilter !== 'ALL') {
+              if (d.userRole !== 'student') return false;
+              if (udClassFilter === 'JAMB') {
+                if (!d.isJambCandidate && !String(d.gradeLevel || '').toUpperCase().includes('JAMB')) return false;
+              } else {
+                const canon = extractCanonicalClassLevel(d.gradeLevel || '');
+                if (canon !== udClassFilter) return false;
+              }
+            }
+            if (!q) return true;
+            return (
+              d.deviceId.toLowerCase().includes(q) ||
+              (d.userName || '').toLowerCase().includes(q) ||
+              (d.userEmail || '').toLowerCase().includes(q) ||
+              (d.studentId || '').toLowerCase().includes(q) ||
+              (d.os || '').toLowerCase().includes(q) ||
+              (d.browser || '').toLowerCase().includes(q) ||
+              (d.deviceType || '').toLowerCase().includes(q) ||
+              (d.department || '').toLowerCase().includes(q)
+            );
+          });
+
+          const renderPermPill = (label: string, status?: string, IconComponent?: React.ComponentType<{ className?: string }>) => {
+            const val = status || 'unknown';
+            const cls =
+              val === 'granted'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : val === 'denied'
+                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                : 'bg-slate-800 text-slate-300 border-slate-600/60';
+            return (
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold ${cls}`}>
+                {IconComponent && <IconComponent className="w-2.5 h-2.5" />}
+                {label}: {val}
+              </span>
+            );
+          };
+
+          const formatLastSeen = (iso?: string) => {
+            if (!iso) return 'N/A';
+            const ms = Date.parse(iso);
+            if (!Number.isFinite(ms)) return iso;
+            const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+            if (diffSec < 60) return `${diffSec}s ago`;
+            if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+            if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+            return new Date(ms).toLocaleString();
+          };
+
+          return (
+            <div className="space-y-6">
+              {/* Summary KPIs */}
+              <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+                <div className="bg-[#0B1D3A] border border-blue-500/30 rounded-2xl p-4">
+                  <div className="text-[10px] font-mono uppercase text-blue-300 font-bold">Total Users</div>
+                  <div className="font-sora font-extrabold text-2xl text-white mt-1">{users.length}</div>
+                </div>
+                <div className="bg-[#0B1D3A] border border-sky-500/30 rounded-2xl p-4">
+                  <div className="text-[10px] font-mono uppercase text-sky-300 font-bold">Students</div>
+                  <div className="font-sora font-extrabold text-2xl text-white mt-1">{studentUsers.length}</div>
+                </div>
+                <div className="bg-[#0B1D3A] border border-emerald-500/30 rounded-2xl p-4">
+                  <div className="text-[10px] font-mono uppercase text-emerald-300 font-bold">Teachers</div>
+                  <div className="font-sora font-extrabold text-2xl text-white mt-1">{teacherUsers.length}</div>
+                </div>
+                <div className="bg-[#0B1D3A] border border-amber-500/30 rounded-2xl p-4">
+                  <div className="text-[10px] font-mono uppercase text-amber-300 font-bold">Parents</div>
+                  <div className="font-sora font-extrabold text-2xl text-white mt-1">{parentUsers.length}</div>
+                </div>
+                <div className="bg-[#0B1D3A] border border-purple-500/30 rounded-2xl p-4">
+                  <div className="text-[10px] font-mono uppercase text-purple-300 font-bold">Registered Devices</div>
+                  <div className="font-sora font-extrabold text-2xl text-white mt-1">{serverDevices.length}</div>
+                </div>
+                <div className="bg-[#0B1D3A] border border-teal-500/30 rounded-2xl p-4">
+                  <div className="text-[10px] font-mono uppercase text-teal-300 font-bold">Online Devices</div>
+                  <div className="font-sora font-extrabold text-2xl text-emerald-300 mt-1 flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                    {onlineDevicesCount}
+                  </div>
+                </div>
+              </div>
+
+              {/* Filter Toolbar */}
+              <div className="bg-[#0B1D3A] border border-slate-700/70 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={udSearch}
+                    onChange={(e) => setUdSearch(e.target.value)}
+                    placeholder="Search user name, email, Registration ID, device, OS, browser..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(['ALL', 'student', 'teacher', 'parent'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setUdRoleFilter(r)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold uppercase cursor-pointer transition border ${
+                        udRoleFilter === r
+                          ? 'bg-blue-600 text-white border-blue-500'
+                          : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      {r === 'ALL' ? 'All Roles' : `${r}s`}
+                    </button>
+                  ))}
+                  <select
+                    value={udClassFilter}
+                    onChange={(e) => setUdClassFilter(e.target.value as typeof udClassFilter)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-bold text-slate-200 focus:outline-none focus:border-blue-500"
+                    aria-label="Filter users by class level"
+                  >
+                    <option value="ALL">All Classes / Tracks</option>
+                    <option value="JSS1">JSS1</option>
+                    <option value="JSS2">JSS2</option>
+                    <option value="JSS3">JSS3</option>
+                    <option value="SSS1">SSS1</option>
+                    <option value="SSS2">SSS2</option>
+                    <option value="SSS3">SSS3</option>
+                    <option value="JAMB">JAMB Candidates</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Every Registered User Table */}
+              <div className="bg-[#0B1D3A] border border-blue-500/30 rounded-2xl overflow-hidden shadow-lg">
+                <div className="px-5 py-4 border-b border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-sora font-bold text-sm text-white flex items-center gap-2">
+                      <Users className="w-4 h-4 text-blue-400" />
+                      All Registered Users ({filteredUsersList.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-300">
+                      Real profile photos, Registration IDs, class levels, departments, JAMB tracks, and device permission states.
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-900/90 text-[10px] font-mono uppercase text-slate-300 border-b border-slate-700/70">
+                      <tr>
+                        <th className="px-4 py-3">User / Photo</th>
+                        <th className="px-4 py-3">Registration ID</th>
+                        <th className="px-4 py-3">Role</th>
+                        <th className="px-4 py-3">Class &amp; Department</th>
+                        <th className="px-4 py-3">Device Permissions</th>
+                        <th className="px-4 py-3">Registered</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/80">
+                      {filteredUsersList.map((u) => {
+                        const safeImg = isSafeAvatarUrl(u.avatar) ? u.avatar : '';
+                        const jamb = isJambUser(u);
+                        return (
+                          <tr key={`${u.id}-${u.email}`} className="hover:bg-slate-900/60 transition">
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-3">
+                                {safeImg ? (
+                                  <img
+                                    src={safeImg}
+                                    alt={u.name}
+                                    className="w-10 h-10 rounded-full object-cover border-2 border-blue-400/50 shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-10 h-10 rounded-full bg-blue-600/30 border border-blue-400/40 text-blue-200 font-bold text-xs flex items-center justify-center shrink-0">
+                                    {getInitials(u.name)}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-bold text-white truncate">
+                                    {unmaskPII ? u.name : maskName(u.name)}
+                                  </div>
+                                  <div className="text-[11px] text-slate-300 font-mono truncate">
+                                    {unmaskPII ? u.email : maskEmail(u.email)}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11px] text-cyan-200 font-bold whitespace-nowrap">
+                              {u.studentId}
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border ${
+                                  u.role === 'teacher'
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                    : u.role === 'parent'
+                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                    : 'bg-blue-500/20 text-blue-300 border-blue-500/40'
+                                }`}
+                              >
+                                {u.role}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="text-white font-semibold text-[11px]">
+                                {u.gradeLevel || (u.role === 'teacher' ? u.teachingSubject || 'Faculty' : 'Guardian')}
+                              </div>
+                              <div className="flex flex-wrap gap-1 mt-1">
+                                {u.department && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200 text-[10px] font-bold">
+                                    {u.department}
+                                  </span>
+                                )}
+                                {jamb && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold">
+                                    JAMB Candidate
+                                  </span>
+                                )}
+                              </div>
+                              {jamb && u.jambSubjects && u.jambSubjects.length > 0 && (
+                                <div className="text-[10px] text-slate-300 mt-1">
+                                  {u.jambSubjects.join(' · ')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-1 max-w-xs">
+                                {renderPermPill('Cam', u.devicePermissions?.camera, Camera)}
+                                {renderPermPill('Mic', u.devicePermissions?.microphone, Mic)}
+                                {renderPermPill('Notif', u.devicePermissions?.notifications, Bell)}
+                                {renderPermPill('Store', u.devicePermissions?.storage, HardDrive)}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-[11px] text-slate-300 font-mono whitespace-nowrap">
+                              {u.registrationTimestamp
+                                ? new Date(u.registrationTimestamp).toLocaleDateString()
+                                : 'Active'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredUsersList.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-slate-400 text-xs">
+                            No registered users match your current filters.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Every Registered Device Table */}
+              <div className="bg-[#0B1D3A] border border-purple-500/30 rounded-2xl overflow-hidden shadow-lg">
+                <div className="px-5 py-4 border-b border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-sora font-bold text-sm text-white flex items-center gap-2">
+                      <Monitor className="w-4 h-4 text-purple-400" />
+                      All Registered Devices ({filteredDevicesList.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-300">
+                      Live telemetry for every student, teacher, and parent device registered with iLearnit-365.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleRefresh}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-600 text-[11px] font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh Devices
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-900/90 text-[10px] font-mono uppercase text-slate-300 border-b border-slate-700/70">
+                      <tr>
+                        <th className="px-4 py-3">Device</th>
+                        <th className="px-4 py-3">Bound User</th>
+                        <th className="px-4 py-3">OS / Browser / Screen</th>
+                        <th className="px-4 py-3">Permissions</th>
+                        <th className="px-4 py-3">Status</th>
+                        <th className="px-4 py-3">Last Seen</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/80">
+                      {filteredDevicesList.map((d) => {
+                        const DevIcon =
+                          d.deviceType === 'Mobile'
+                            ? Smartphone
+                            : d.deviceType === 'Tablet'
+                            ? Tablet
+                            : Monitor;
+                        const matchedUser = users.find(
+                          (u) =>
+                            (d.userEmail && u.email.toLowerCase() === d.userEmail.toLowerCase()) ||
+                            (d.studentId && u.studentId === d.studentId)
+                        );
+                        const safeImg =
+                          (d.userAvatar && isSafeAvatarUrl(d.userAvatar) ? d.userAvatar : '') ||
+                          (matchedUser && isSafeAvatarUrl(matchedUser.avatar) ? matchedUser.avatar : '');
+                        return (
+                          <tr key={`${d.deviceId}-${d.userId}`} className="hover:bg-slate-900/60 transition">
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-400/30 text-purple-300 flex items-center justify-center shrink-0">
+                                  <DevIcon className="w-4 h-4" />
+                                </div>
+                                <div>
+                                  <div className="font-bold text-white text-[11px]">{d.deviceType}</div>
+                                  <div className="font-mono text-[10px] text-slate-400 truncate max-w-[140px]">
+                                    {d.deviceId}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-2.5">
+                                {safeImg ? (
+                                  <img
+                                    src={safeImg}
+                                    alt={d.userName || 'User'}
+                                    className="w-8 h-8 rounded-full object-cover border border-slate-600 shrink-0"
+                                  />
+                                ) : (
+                                  <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-600 text-slate-200 font-bold text-[10px] flex items-center justify-center shrink-0">
+                                    {getInitials(d.userName || 'User')}
+                                  </div>
+                                )}
+                                <div>
+                                  <div className="font-semibold text-white text-[11px]">
+                                    {unmaskPII ? d.userName : maskName(d.userName || 'Guest Device')}
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-300">
+                                    {d.studentId || 'Unbound'} · {d.userRole}
+                                    {d.gradeLevel ? ` · ${d.gradeLevel}` : ''}
+                                    {d.department ? ` · ${d.department}` : ''}
+                                    {d.isJambCandidate ? ' · JAMB' : ''}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-[11px] text-slate-200">
+                              <div>{d.os} · {d.browser}</div>
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {d.screenSize || 'Unknown resolution'}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3">
+                              <div className="flex flex-wrap gap-1 max-w-xs">
+                                {renderPermPill('Cam', d.permissions?.camera, Camera)}
+                                {renderPermPill('Mic', d.permissions?.microphone, Mic)}
+                                {renderPermPill('Notif', d.permissions?.notifications, Bell)}
+                                {renderPermPill('Store', d.permissions?.storage, HardDrive)}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                  d.online
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                    : 'bg-slate-800 text-slate-300 border-slate-600'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    d.online ? 'bg-emerald-400' : 'bg-slate-400'
+                                  }`}
+                                />
+                                {d.online ? 'Online' : 'Offline'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-[11px] font-mono text-slate-300 whitespace-nowrap">
+                              {formatLastSeen(d.lastSeenAt)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredDevicesList.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="px-4 py-8 text-center text-slate-400 text-xs">
+                            No devices registered yet. Devices register automatically when users open or sign in to iLearnit-365.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* ADMIN-ONLY EMAIL SERVER MONITOR & USER OUTREACH CONSOLE */}
         {activeSection === 'email_server' && (
@@ -1501,6 +2052,140 @@ export const AdminBackendLogsPortal: React.FC<AdminBackendLogsPortalProps> = ({
           </>
         )}
       </div>
+
+      {/* Private Custom Backend Link Modal */}
+      {showCustomLinkModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="custom-backend-link-title"
+        >
+          <div className="bg-[#0B1D3A] text-slate-100 border border-blue-500/40 rounded-3xl p-6 sm:p-7 max-w-lg w-full shadow-2xl space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 id="custom-backend-link-title" className="font-sora font-extrabold text-lg text-white flex items-center gap-2">
+                  <Link2 className="w-5 h-5 text-amber-300" />
+                  <span>Custom Private Backend Link</span>
+                </h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  Customize your hidden route prefix and secret key. Saving immediately closes the previous URL (HTTP 404).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomLinkModal(false)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
+                aria-label="Close custom link dialog"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label htmlFor="custom-portal-slug" className="block text-xs font-sora font-bold text-slate-200 mb-1">
+                  Custom Route Prefix (4–40 lowercase letters, numbers, hyphens)
+                </label>
+                <input
+                  id="custom-portal-slug"
+                  type="text"
+                  value={portalSlugInput}
+                  disabled={Boolean(portalLinkInfo?.envPinnedSlug)}
+                  onChange={(e) => setPortalSlugInput(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                  placeholder="e.g. ilearnit-vault"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-white disabled:opacity-60"
+                />
+                {portalLinkInfo?.envPinnedSlug && (
+                  <p className="text-[11px] text-amber-300 mt-1">Pinned by ADMIN_PORTAL_SLUG in Settings → Secrets.</p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="custom-portal-token" className="block text-xs font-sora font-bold text-slate-200 mb-1">
+                  Custom Secret Token (12–64 letters, numbers, _ or -)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="custom-portal-token"
+                    type={showPortalToken ? 'text' : 'password'}
+                    value={portalTokenInput}
+                    disabled={Boolean(portalLinkInfo?.envPinnedToken)}
+                    onChange={(e) => setPortalTokenInput(e.target.value.replace(/[^A-Za-z0-9_-]/g, ''))}
+                    placeholder="Enter at least 12 characters"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-white disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPortalToken((v) => !v)}
+                    className="p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 cursor-pointer"
+                    aria-label={showPortalToken ? 'Hide secret token' : 'Show secret token'}
+                  >
+                    {showPortalToken ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {portalLinkInfo?.envPinnedToken && (
+                  <p className="text-[11px] text-amber-300 mt-1">Pinned by ADMIN_PORTAL_TOKEN in Settings → Secrets.</p>
+                )}
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">Preview URL</div>
+                <div className="text-xs font-mono text-emerald-300 break-all">
+                  {`${window.location.origin}/${portalSlugInput || 'secure-console'}/${showPortalToken ? portalTokenInput || '••••••••••••' : '••••••••••••'}`}
+                </div>
+              </div>
+            </div>
+
+            {portalLinkFeedback && (
+              <div
+                className={`p-3 rounded-xl text-xs font-semibold border ${
+                  portalLinkFeedback.ok
+                    ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-200'
+                    : 'bg-rose-950/60 border-rose-500/40 text-rose-200'
+                }`}
+              >
+                {portalLinkFeedback.text}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-700/70">
+              <button
+                type="button"
+                disabled={portalLinkSaving || Boolean(portalLinkInfo?.envPinnedToken)}
+                onClick={() => handleSaveCustomLink(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-slate-100 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Rotate Random Token</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyBackendLink}
+                  className="px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                >
+                  {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{linkCopied ? 'Copied' : 'Copy Active'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={portalLinkSaving}
+                  onClick={() => handleSaveCustomLink(false)}
+                  className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0B1D3A] text-xs font-sora font-extrabold disabled:opacity-50 cursor-pointer"
+                >
+                  {portalLinkSaving ? 'Saving...' : 'Save Custom Link'}
+                </button>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              For a permanent URL that never changes across cloud deployments, set <strong className="text-slate-200">ADMIN_PORTAL_SLUG</strong> and <strong className="text-slate-200">ADMIN_PORTAL_TOKEN</strong> in <strong className="text-slate-200">Settings → Secrets</strong>.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

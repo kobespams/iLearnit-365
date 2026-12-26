@@ -14,6 +14,9 @@ interface HubNavigationHeaderProps {
   onOpenModuleResponses?: (moduleKey?: string) => void;
   onOpenSeparatePage?: (role: UserRole) => void;
   isStandaloneMode?: boolean;
+  userSignedIn?: boolean;
+  userRole?: 'student' | 'teacher' | 'parent';
+  isJambCandidate?: boolean;
 }
 
 interface HubMeta {
@@ -51,16 +54,29 @@ export const HubNavigationHeader: React.FC<HubNavigationHeaderProps> = ({
   onOpenModuleResponses,
   onOpenSeparatePage,
   isStandaloneMode = false,
+  userSignedIn = false,
+  userRole = 'student',
+  isJambCandidate = false,
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const currentIndex = ALL_HUBS.findIndex(h => h.id === currentRole);
-  const currentHub = ALL_HUBS[currentIndex] || ALL_HUBS[0];
+  const availableHubs = ALL_HUBS.filter((h) => {
+    if (userSignedIn) {
+      if (h.id === 'student' && userRole !== 'student') return false;
+      if (h.id === 'teacher' && userRole !== 'teacher') return false;
+      if (h.id === 'parent' && userRole !== 'parent') return false;
+      if (h.id === 'jamb_driller' && !isJambCandidate) return false;
+    }
+    return true;
+  });
+
+  const currentIndex = Math.max(0, availableHubs.findIndex(h => h.id === currentRole));
+  const currentHub = availableHubs[currentIndex] || ALL_HUBS.find(h => h.id === currentRole) || availableHubs[0];
 
   // Previous & Next navigation
-  const prevHub = currentIndex > 0 ? ALL_HUBS[currentIndex - 1] : ALL_HUBS[ALL_HUBS.length - 1];
-  const nextHub = currentIndex < ALL_HUBS.length - 1 ? ALL_HUBS[currentIndex + 1] : ALL_HUBS[0];
+  const prevHub = currentIndex > 0 ? availableHubs[currentIndex - 1] : availableHubs[availableHubs.length - 1];
+  const nextHub = currentIndex < availableHubs.length - 1 ? availableHubs[currentIndex + 1] : availableHubs[0];
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -75,7 +91,7 @@ export const HubNavigationHeader: React.FC<HubNavigationHeaderProps> = ({
     }
   }, [dropdownOpen]);
 
-  const filteredHubs = ALL_HUBS.filter(h => 
+  const filteredHubs = availableHubs.filter(h => 
     !searchQuery || 
     h.label.toLowerCase().includes(searchQuery.toLowerCase()) || 
     h.category.toLowerCase().includes(searchQuery.toLowerCase()) ||

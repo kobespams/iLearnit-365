@@ -1,7 +1,9 @@
 import express from 'express';
+import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
@@ -11,6 +13,7 @@ dotenv.config();
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   const PORT = 3000;
 
   app.use(express.json({ limit: '10mb' }));
@@ -1086,6 +1089,36 @@ Return ONLY valid JSON matching this schema:
   type EmailDirection = 'USER_FEEDBACK' | 'ADMIN_ALERT' | 'ADMIN_OUTREACH';
   type EmailDeliveryStatus = 'SENT' | 'QUEUED_NO_SMTP_SECRET' | 'FAILED';
 
+  interface DevicePermissionsRecord {
+    camera: string;
+    microphone: string;
+    notifications: string;
+    storage: string;
+    updatedAt: string;
+  }
+
+  interface ServerRegisteredDeviceRecord {
+    deviceId: string;
+    userId: string;
+    studentId?: string;
+    userName: string;
+    userEmail?: string;
+    userRole: UserRoleCategory;
+    userAvatar?: string;
+    gradeLevel: string;
+    department?: string;
+    isJambCandidate?: boolean;
+    deviceType: 'Mobile' | 'Tablet' | 'Desktop';
+    os: string;
+    browser: string;
+    screenSize: string;
+    userAgentShort: string;
+    permissions: DevicePermissionsRecord;
+    online: boolean;
+    registeredAt: string;
+    lastSeenAt: string;
+  }
+
   interface ServerRegisteredUserRecord {
     id: string;
     studentId: string;
@@ -1103,11 +1136,73 @@ Return ONLY valid JSON matching this schema:
     parentalConsentVerified?: boolean;
     ageBracket?: string;
     consentCode?: string;
+    avatar?: string;
+    department?: string;
+    isJambCandidate?: boolean;
+    jambSubjects?: string[];
+    devicePermissions?: DevicePermissionsRecord;
     registrationTimestamp: string;
     feedbackEmailStatus: EmailDeliveryStatus;
     adminAlertStatus: EmailDeliveryStatus;
     source: 'seed' | 'public_registration' | 'admin_sync';
   }
+
+  const sanitizeAvatarUrl = (raw?: unknown): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 260000) return undefined;
+    // Allow strictly JPEG/PNG/WebP base64 data URLs (explicitly reject SVG / scripts)
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,[a-zA-Z0-9+/=]+$/i.test(trimmed)) {
+      return trimmed;
+    }
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('..')) return trimmed;
+    return undefined;
+  };
+
+  const sanitizePermissions = (raw: any): DevicePermissionsRecord => {
+    const allowed = new Set(['granted', 'prompt', 'denied', 'unavailable']);
+    const pick = (v: unknown, fallback = 'prompt') =>
+      typeof v === 'string' && allowed.has(v) ? v : fallback;
+    return {
+      camera: pick(raw?.camera),
+      microphone: pick(raw?.microphone),
+      notifications: pick(raw?.notifications),
+      storage: pick(raw?.storage, 'granted'),
+      updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt.slice(0, 40) : new Date().toISOString(),
+    };
+  };
+
+  const DEVICES_FILE = path.join(process.cwd(), '.registered-devices.json');
+  const serverRegisteredDevices = new Map<string, ServerRegisteredDeviceRecord>();
+
+  const loadDevicesFromDisk = () => {
+    try {
+      if (fs.existsSync(DEVICES_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(DEVICES_FILE, 'utf8'));
+        if (Array.isArray(parsed)) {
+          for (const d of parsed) {
+            if (d && d.deviceId && d.userId) {
+              serverRegisteredDevices.set(`${d.deviceId}::${d.userId}`, d);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt file
+    }
+  };
+
+  const persistDevicesToDisk = () => {
+    try {
+      const list = Array.from(serverRegisteredDevices.values()).slice(0, 500);
+      fs.writeFileSync(DEVICES_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+    } catch {
+      // Non-fatal in read-only env
+    }
+  };
+
+  loadDevicesFromDisk();
 
   interface ServerPublicActivityRecord {
     id: string;
@@ -1427,6 +1522,13 @@ Return ONLY valid JSON matching this schema:
     const consentCode = body.consentCode ? sanitizeHeader(String(body.consentCode), 40) : undefined;
     const parentalConsentVerified = Boolean(body.parentalConsentVerified);
     const recoveryKey = body.recoveryKey ? sanitizeHeader(String(body.recoveryKey), 40) : undefined;
+    const avatar = sanitizeAvatarUrl(body.avatar);
+    const department = body.department ? sanitizeHeader(String(body.department), 60) : undefined;
+    const isJambCandidate = Boolean(body.isJambCandidate) || /JAMB|UTME/i.test(gradeLevel);
+    const jambSubjects = Array.isArray(body.jambSubjects)
+      ? body.jambSubjects.slice(0, 6).map((s: unknown) => sanitizeHeader(String(s), 60)).filter(Boolean)
+      : undefined;
+    const devicePermissions = body.devicePermissions ? sanitizePermissions(body.devicePermissions) : undefined;
     const timestamp = new Date().toISOString();
     const ipMask = maskIp(ip);
 
@@ -1534,6 +1636,11 @@ Return ONLY valid JSON matching this schema:
       parentalConsentVerified,
       ageBracket,
       consentCode,
+      avatar,
+      department,
+      isJambCandidate,
+      jambSubjects,
+      devicePermissions,
       registrationTimestamp: timestamp,
       feedbackEmailStatus: userFeedbackResult.status,
       adminAlertStatus: adminAlertResult.status,
@@ -1863,18 +1970,91 @@ Return ONLY valid JSON matching this schema:
     });
   });
 
-  // GET /api/admin/registry — Admin-only secured backend users & public activity log
+  // POST /api/public/device-heartbeat — Tracks registered user devices & permission states for backend monitoring
+  app.post('/api/public/device-heartbeat', (req, res) => {
+    const ip = getClientIp(req);
+    if (isPublicRateLimited(ip)) {
+      return res.status(429).json({ error: 'Rate limit exceeded.' });
+    }
+    const body = req.body || {};
+    const deviceId = sanitizeHeader(String(body.deviceId || ''), 64).replace(/[^A-Za-z0-9_-]/g, '');
+    const userId = sanitizeHeader(String(body.userId || ''), 80);
+    if (!deviceId || !userId) {
+      return res.status(400).json({ error: 'Valid deviceId and userId are required.' });
+    }
+
+    const roleRaw = String(body.userRole || 'student').toLowerCase();
+    const userRole: UserRoleCategory =
+      roleRaw === 'teacher' ? 'teacher' : roleRaw === 'parent' ? 'parent' : 'student';
+    const dtRaw = String(body.deviceType || 'Desktop');
+    const deviceType: 'Mobile' | 'Tablet' | 'Desktop' =
+      dtRaw === 'Mobile' ? 'Mobile' : dtRaw === 'Tablet' ? 'Tablet' : 'Desktop';
+
+    const key = `${deviceId}::${userId}`;
+    const existing = serverRegisteredDevices.get(key);
+    const now = new Date().toISOString();
+    const safeAvatar = sanitizeAvatarUrl(body.userAvatar);
+    const permissions = sanitizePermissions(body.permissions);
+
+    const record: ServerRegisteredDeviceRecord = {
+      deviceId,
+      userId,
+      studentId: body.studentId ? sanitizeHeader(String(body.studentId), 60) : existing?.studentId,
+      userName: sanitizeHeader(String(body.userName || existing?.userName || 'Registered User'), 120),
+      userEmail: body.userEmail ? sanitizeHeader(String(body.userEmail), 160).toLowerCase() : existing?.userEmail,
+      userRole,
+      userAvatar: safeAvatar || existing?.userAvatar,
+      gradeLevel: sanitizeHeader(String(body.gradeLevel || existing?.gradeLevel || 'General'), 120),
+      department: body.department ? sanitizeHeader(String(body.department), 60) : existing?.department,
+      isJambCandidate: Boolean(body.isJambCandidate ?? existing?.isJambCandidate),
+      deviceType,
+      os: sanitizeHeader(String(body.os || 'Unknown OS'), 40),
+      browser: sanitizeHeader(String(body.browser || 'Browser'), 40),
+      screenSize: sanitizeHeader(String(body.screenSize || 'Unknown'), 32),
+      userAgentShort: sanitizeHeader(String(body.userAgentShort || `${deviceType}`), 100),
+      permissions,
+      online: true,
+      registeredAt: existing?.registeredAt || now,
+      lastSeenAt: now,
+    };
+
+    serverRegisteredDevices.set(key, record);
+    persistDevicesToDisk();
+
+    // Update user record avatar / permissions if already present in registry
+    const existingUser = serverRegisteredUsers.get(userId);
+    if (existingUser) {
+      if (safeAvatar) existingUser.avatar = safeAvatar;
+      existingUser.devicePermissions = permissions;
+      serverRegisteredUsers.set(userId, existingUser);
+    }
+
+    return res.json({ success: true, deviceId, lastSeenAt: now });
+  });
+
+  // GET /api/admin/registry — Admin-only secured backend users, devices & public activity log
   app.get('/api/admin/registry', requireAdminBearer, (_req, res) => {
     const users = Array.from(serverRegisteredUsers.values()).sort(
       (a, b) => new Date(b.registrationTimestamp).getTime() - new Date(a.registrationTimestamp).getTime()
     );
+    const nowMs = Date.now();
+    const devices = Array.from(serverRegisteredDevices.values())
+      .map((d) => ({
+        ...d,
+        online: nowMs - new Date(d.lastSeenAt).getTime() < 15 * 60 * 1000,
+      }))
+      .sort((a, b) => new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime());
+
     return res.json({
       users,
+      devices,
       counts: {
         total: users.length,
         students: users.filter((u) => u.role === 'student').length,
         teachers: users.filter((u) => u.role === 'teacher').length,
         parents: users.filter((u) => u.role === 'parent').length,
+        devices: devices.length,
+        onlineDevices: devices.filter((d) => d.online).length,
       },
       activityLogs: serverPublicActivityLogs,
     });
@@ -1890,34 +2070,56 @@ Return ONLY valid JSON matching this schema:
       const email = sanitizeHeader(String(u?.email || ''), 160).toLowerCase();
       if (!id || !isValidEmailAddress(email)) continue;
 
-      if (!serverRegisteredUsers.has(id)) {
-        const roleRaw = String(u?.role || 'student').toLowerCase();
-        const role: UserRoleCategory =
-          roleRaw === 'teacher' ? 'teacher' : roleRaw === 'parent' ? 'parent' : 'student';
-        serverRegisteredUsers.set(id, {
-          id,
-          studentId: sanitizeHeader(String(u?.studentId || id), 60),
-          pin: sanitizeHeader(String(u?.pin || '••••'), 16),
-          name: sanitizeHeader(String(u?.name || 'Registered Member'), 120),
-          email,
-          role,
-          gradeLevel: sanitizeHeader(String(u?.gradeLevel || 'General Track'), 120),
-          schoolName: sanitizeHeader(String(u?.schoolName || 'iLearnit-365 Academy'), 120),
-          phone: u?.phone ? sanitizeHeader(String(u.phone), 40) : undefined,
-          teachingSubject: u?.teachingSubject ? sanitizeHeader(String(u.teachingSubject), 120) : undefined,
-          linkedChildName: u?.linkedChildName ? sanitizeHeader(String(u.linkedChildName), 120) : undefined,
-          linkedChildPin: u?.linkedChildPin ? sanitizeHeader(String(u.linkedChildPin), 16) : undefined,
-          parentName: u?.parentName ? sanitizeHeader(String(u.parentName), 120) : undefined,
-          parentalConsentVerified: Boolean(u?.parentalConsentVerified),
-          ageBracket: u?.ageBracket ? sanitizeHeader(String(u.ageBracket), 32) : undefined,
-          consentCode: u?.consentCode ? sanitizeHeader(String(u.consentCode), 40) : undefined,
-          registrationTimestamp: u?.registrationTimestamp || new Date().toISOString(),
-          feedbackEmailStatus: 'QUEUED_NO_SMTP_SECRET',
-          adminAlertStatus: 'QUEUED_NO_SMTP_SECRET',
-          source: 'admin_sync',
-        });
-        synced += 1;
+      const safeAvatar = sanitizeAvatarUrl(u?.avatar);
+      const department = u?.department ? sanitizeHeader(String(u.department), 60) : undefined;
+      const isJambCandidate = Boolean(u?.isJambCandidate) || /JAMB|UTME/i.test(String(u?.gradeLevel || ''));
+      const jambSubjects = Array.isArray(u?.jambSubjects)
+        ? u.jambSubjects.slice(0, 6).map((s: unknown) => sanitizeHeader(String(s), 60)).filter(Boolean)
+        : undefined;
+      const devicePermissions = u?.devicePermissions ? sanitizePermissions(u.devicePermissions) : undefined;
+
+      const existing = serverRegisteredUsers.get(id);
+      if (existing) {
+        if (safeAvatar) existing.avatar = safeAvatar;
+        if (department) existing.department = department;
+        existing.isJambCandidate = isJambCandidate;
+        if (jambSubjects) existing.jambSubjects = jambSubjects;
+        if (devicePermissions) existing.devicePermissions = devicePermissions;
+        serverRegisteredUsers.set(id, existing);
+        continue;
       }
+
+      const roleRaw = String(u?.role || 'student').toLowerCase();
+      const role: UserRoleCategory =
+        roleRaw === 'teacher' ? 'teacher' : roleRaw === 'parent' ? 'parent' : 'student';
+      serverRegisteredUsers.set(id, {
+        id,
+        studentId: sanitizeHeader(String(u?.studentId || id), 60),
+        pin: sanitizeHeader(String(u?.pin || '••••'), 16),
+        name: sanitizeHeader(String(u?.name || 'Registered Member'), 120),
+        email,
+        role,
+        gradeLevel: sanitizeHeader(String(u?.gradeLevel || 'General Track'), 120),
+        schoolName: sanitizeHeader(String(u?.schoolName || 'iLearnit-365 Academy'), 120),
+        phone: u?.phone ? sanitizeHeader(String(u.phone), 40) : undefined,
+        teachingSubject: u?.teachingSubject ? sanitizeHeader(String(u.teachingSubject), 120) : undefined,
+        linkedChildName: u?.linkedChildName ? sanitizeHeader(String(u.linkedChildName), 120) : undefined,
+        linkedChildPin: u?.linkedChildPin ? sanitizeHeader(String(u.linkedChildPin), 16) : undefined,
+        parentName: u?.parentName ? sanitizeHeader(String(u.parentName), 120) : undefined,
+        parentalConsentVerified: Boolean(u?.parentalConsentVerified),
+        ageBracket: u?.ageBracket ? sanitizeHeader(String(u.ageBracket), 32) : undefined,
+        consentCode: u?.consentCode ? sanitizeHeader(String(u.consentCode), 40) : undefined,
+        avatar: safeAvatar,
+        department,
+        isJambCandidate,
+        jambSubjects,
+        devicePermissions,
+        registrationTimestamp: u?.registrationTimestamp || new Date().toISOString(),
+        feedbackEmailStatus: 'QUEUED_NO_SMTP_SECRET',
+        adminAlertStatus: 'QUEUED_NO_SMTP_SECRET',
+        source: 'admin_sync',
+      });
+      synced += 1;
     }
 
     return res.json({
@@ -1927,57 +2129,844 @@ Return ONLY valid JSON matching this schema:
     });
   });
 
-  // Private Administrative Backend Link (Server-Side Secret Token Only — Hidden from Public App)
+  // Private Administrative Backend Link (Server-Side Secret Slug + Token — Hidden from Public App)
   const PORTAL_TOKEN_FILE = path.join(process.cwd(), '.admin-portal-token');
-  const getAdminPortalToken = (): string => {
-    const envToken = process.env.ADMIN_PORTAL_TOKEN?.trim();
-    if (envToken && envToken.length >= 16) return envToken;
-    try {
-      if (fs.existsSync(PORTAL_TOKEN_FILE)) {
-        const stored = fs.readFileSync(PORTAL_TOKEN_FILE, 'utf8').trim();
-        if (stored.length >= 16) return stored;
-      }
-      const generated = crypto.randomBytes(16).toString('hex');
-      fs.writeFileSync(PORTAL_TOKEN_FILE, generated, { mode: 0o600 });
-      return generated;
-    } catch {
-      return crypto.createHash('sha256').update(process.env.ADMIN_MASTER_KEY || 'ilearnit365-enclave-fallback').digest('hex').slice(0, 32);
-    }
+  const PORTAL_CONFIG_FILE = path.join(process.cwd(), '.admin-portal-config.json');
+  const DEFAULT_PORTAL_SLUG = 'secure-console';
+  const RESERVED_SLUGS = new Set([
+    'api', 'assets', 'src', 'public', 'dist', 'node_modules',
+    'login', 'register', 'admin', 'admin-logs', 'hub', 'cbt',
+    'jamb', 'results', 'student', 'teacher', 'parent', 'support',
+    'favicon', 'manifest', 'icons', 'images', 'static',
+  ]);
+  const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{2,38}[a-z0-9]$/;
+  const TOKEN_REGEX = /^[A-Za-z0-9_-]{12,64}$/;
+
+  const isValidSlugFormat = (candidate: string): boolean => {
+    const clean = candidate.trim().toLowerCase();
+    return SLUG_REGEX.test(clean) && !RESERVED_SLUGS.has(clean);
   };
 
-  const ADMIN_PORTAL_TOKEN = getAdminPortalToken();
-  const isValidPortalToken = (candidate: string): boolean => {
-    if (!candidate || typeof candidate !== 'string') return false;
-    const a = Buffer.from(candidate.trim(), 'utf8');
-    const b = Buffer.from(ADMIN_PORTAL_TOKEN, 'utf8');
+  interface PortalLinkConfig {
+    slug: string;
+    token: string;
+    updatedAt: string;
+  }
+
+  const loadInitialPortalConfig = (): PortalLinkConfig => {
+    const envSlug = process.env.ADMIN_PORTAL_SLUG?.trim().toLowerCase();
+    const envToken = process.env.ADMIN_PORTAL_TOKEN?.trim();
+
+    let fileSlug = '';
+    let fileToken = '';
+    let updatedAt = new Date().toISOString();
+
+    try {
+      if (fs.existsSync(PORTAL_CONFIG_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(PORTAL_CONFIG_FILE, 'utf8'));
+        if (typeof parsed?.slug === 'string' && isValidSlugFormat(parsed.slug)) {
+          fileSlug = parsed.slug.trim().toLowerCase();
+        }
+        if (typeof parsed?.token === 'string' && TOKEN_REGEX.test(parsed.token.trim())) {
+          fileToken = parsed.token.trim();
+        }
+        if (typeof parsed?.updatedAt === 'string') {
+          updatedAt = parsed.updatedAt;
+        }
+      } else if (fs.existsSync(PORTAL_TOKEN_FILE)) {
+        const stored = fs.readFileSync(PORTAL_TOKEN_FILE, 'utf8').trim();
+        if (TOKEN_REGEX.test(stored)) {
+          fileToken = stored;
+        }
+      }
+    } catch {
+      // Ignore corrupt config and regenerate safely below
+    }
+
+    const slug = envSlug && isValidSlugFormat(envSlug) ? envSlug : (fileSlug || DEFAULT_PORTAL_SLUG);
+    let token = envToken && TOKEN_REGEX.test(envToken) ? envToken : fileToken;
+    if (!token) {
+      try {
+        token = crypto.randomBytes(16).toString('hex');
+      } catch {
+        token = crypto.createHash('sha256').update(process.env.ADMIN_MASTER_KEY || 'ilearnit365-enclave-fallback').digest('hex').slice(0, 32);
+      }
+    }
+
+    const config: PortalLinkConfig = { slug, token, updatedAt };
+    if (!envSlug || !envToken) {
+      try {
+        fs.writeFileSync(PORTAL_CONFIG_FILE, JSON.stringify(config, null, 2), { mode: 0o600 });
+        fs.writeFileSync(PORTAL_TOKEN_FILE, token, { mode: 0o600 });
+      } catch {
+        // Non-fatal if read-only container
+      }
+    }
+    return config;
+  };
+
+  let activePortalConfig: PortalLinkConfig = loadInitialPortalConfig();
+
+  const timingSafeMatch = (aStr: string, bStr: string): boolean => {
+    if (!aStr || !bStr) return false;
+    const a = Buffer.from(aStr, 'utf8');
+    const b = Buffer.from(bStr, 'utf8');
     if (a.length !== b.length) return false;
     return crypto.timingSafeEqual(a, b);
   };
 
+  const isValidPortalAccess = (slugCandidate: string, tokenCandidate: string): boolean => {
+    if (!slugCandidate || !tokenCandidate) return false;
+    return (
+      timingSafeMatch(slugCandidate.trim().toLowerCase(), activePortalConfig.slug) &&
+      timingSafeMatch(tokenCandidate.trim(), activePortalConfig.token)
+    );
+  };
+
+  const isEnvPinnedSlug = Boolean(process.env.ADMIN_PORTAL_SLUG?.trim() && isValidSlugFormat(process.env.ADMIN_PORTAL_SLUG));
+  const isEnvPinnedToken = Boolean(process.env.ADMIN_PORTAL_TOKEN?.trim() && TOKEN_REGEX.test(process.env.ADMIN_PORTAL_TOKEN.trim()));
+
+  // GET /api/admin/portal-link — Admin-only active custom backend URL lookup
+  app.get('/api/admin/portal-link', requireAdminBearer, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      slug: activePortalConfig.slug,
+      token: activePortalConfig.token,
+      path: `/${activePortalConfig.slug}/${activePortalConfig.token}`,
+      updatedAt: activePortalConfig.updatedAt,
+      envPinnedSlug: isEnvPinnedSlug,
+      envPinnedToken: isEnvPinnedToken,
+    });
+  });
+
+  // POST /api/admin/portal-link — Admin-only custom backend slug/token updater
+  app.post('/api/admin/portal-link', requireAdminBearer, (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = req.body || {};
+    const requestedSlug = typeof body.slug === 'string' ? body.slug.trim().toLowerCase() : '';
+    const requestedToken = typeof body.token === 'string' ? body.token.trim() : '';
+    const regenerateToken = Boolean(body.regenerateToken);
+
+    let nextSlug = activePortalConfig.slug;
+    let nextToken = activePortalConfig.token;
+
+    if (requestedSlug) {
+      if (isEnvPinnedSlug && requestedSlug !== activePortalConfig.slug) {
+        return res.status(409).json({
+          error: 'Route prefix is pinned by ADMIN_PORTAL_SLUG in Settings → Secrets. Update it there to change it.',
+        });
+      }
+      if (!isValidSlugFormat(requestedSlug)) {
+        return res.status(400).json({
+          error: 'Custom prefix must be 4–40 characters using lowercase letters, numbers, or hyphens, and cannot be a reserved public route.',
+        });
+      }
+      nextSlug = requestedSlug;
+    }
+
+    if (regenerateToken) {
+      if (isEnvPinnedToken) {
+        return res.status(409).json({
+          error: 'Secret token is pinned by ADMIN_PORTAL_TOKEN in Settings → Secrets. Update it there to rotate it.',
+        });
+      }
+      nextToken = crypto.randomBytes(16).toString('hex');
+    } else if (requestedToken) {
+      if (isEnvPinnedToken && requestedToken !== activePortalConfig.token) {
+        return res.status(409).json({
+          error: 'Secret token is pinned by ADMIN_PORTAL_TOKEN in Settings → Secrets. Update it there to change it.',
+        });
+      }
+      if (!TOKEN_REGEX.test(requestedToken)) {
+        return res.status(400).json({
+          error: 'Custom secret token must be 12–64 characters using letters, numbers, underscores, or hyphens.',
+        });
+      }
+      nextToken = requestedToken;
+    }
+
+    const updated: PortalLinkConfig = {
+      slug: nextSlug,
+      token: nextToken,
+      updatedAt: new Date().toISOString(),
+    };
+    activePortalConfig = updated;
+
+    try {
+      fs.writeFileSync(PORTAL_CONFIG_FILE, JSON.stringify(updated, null, 2), { mode: 0o600 });
+      fs.writeFileSync(PORTAL_TOKEN_FILE, updated.token, { mode: 0o600 });
+    } catch {
+      // Keep active in memory even if disk write fails
+    }
+
+    console.log(`Updated Private Admin Backend Link: /${updated.slug}/${updated.token}`);
+    return res.json({
+      success: true,
+      slug: updated.slug,
+      token: updated.token,
+      path: `/${updated.slug}/${updated.token}`,
+      updatedAt: updated.updatedAt,
+      envPinnedSlug: isEnvPinnedSlug,
+      envPinnedToken: isEnvPinnedToken,
+    });
+  });
+
+  const applyEnclaveHeaders = (res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  };
+
+  const injectEnclaveMeta = (html: string): string =>
+    html.replace(
+      '</head>',
+      '    <meta name="robots" content="noindex, nofollow, noarchive" />\n    <script>window.__I365_SECURE_ENCLAVE__ = true;</script>\n  </head>'
+    );
+
+  // =========================================================================
+  // LIVE 1-ON-1 INTERACTIVE CLASSROOMS (SERVER-AUTHORITATIVE REST + WEBSOCKET)
+  // =========================================================================
+  const CLASSROOMS_FILE = path.join(process.cwd(), '.live-classrooms.json');
+
+  interface ServerInvitedStudent {
+    id: string;
+    studentId?: string;
+    name: string;
+    email?: string;
+    gradeLevel: string;
+  }
+
+  interface ServerParticipant {
+    peerId: string;
+    userId: string;
+    name: string;
+    role: 'teacher' | 'student';
+    gradeLevel?: string;
+    micOn: boolean;
+    camOn: boolean;
+    screenSharing: boolean;
+    handRaised: boolean;
+    joinedAt: string;
+  }
+
+  interface ServerChatMessage {
+    id: string;
+    roomId: string;
+    senderId: string;
+    senderName: string;
+    senderRole: 'teacher' | 'student';
+    text: string;
+    timestamp: string;
+  }
+
+  interface ServerWhiteboardStroke {
+    id: string;
+    color: string;
+    size: number;
+    isEraser?: boolean;
+    points: { x: number; y: number }[];
+    authorName: string;
+  }
+
+  interface ServerClassroom {
+    roomId: string;
+    code: string;
+    title: string;
+    subject: string;
+    gradeLevel: string;
+    department?: string;
+    targetTrack?: 'jss' | 'sss' | 'jamb' | 'all';
+    notes?: string;
+    scheduledFor: string;
+    status: 'scheduled' | 'live' | 'ended';
+    teacherId: string;
+    teacherName: string;
+    teacherEmail?: string;
+    invitedStudents: ServerInvitedStudent[];
+    sharePath: string;
+    createdAt: string;
+    endedAt?: string;
+    chatMessages: ServerChatMessage[];
+    whiteboardStrokes: ServerWhiteboardStroke[];
+  }
+
+  const classrooms = new Map<string, ServerClassroom>();
+  const roomSockets = new Map<string, Map<string, { ws: WebSocket; participant: ServerParticipant }>>();
+  const notificationSubscribers = new Set<WebSocket>();
+
+  const loadClassroomsFromDisk = () => {
+    try {
+      if (fs.existsSync(CLASSROOMS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(CLASSROOMS_FILE, 'utf8'));
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item: ServerClassroom) => {
+            if (item && item.roomId) {
+              classrooms.set(item.roomId, {
+                ...item,
+                chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages : [],
+                whiteboardStrokes: Array.isArray(item.whiteboardStrokes) ? item.whiteboardStrokes : [],
+                invitedStudents: Array.isArray(item.invitedStudents) ? item.invitedStudents : [],
+              });
+            }
+          });
+        }
+      }
+    } catch {
+      // Ignore corrupt file
+    }
+  };
+
+  const persistClassroomsToDisk = () => {
+    try {
+      const snapshot = Array.from(classrooms.values()).slice(0, 100);
+      fs.writeFileSync(CLASSROOMS_FILE, JSON.stringify(snapshot, null, 2), { mode: 0o600 });
+    } catch {
+      // Non-fatal in read-only env
+    }
+  };
+
+  loadClassroomsFromDisk();
+
+  const serializeClassroomSummary = (room: ServerClassroom) => {
+    const activeMap = roomSockets.get(room.roomId);
+    const participants = activeMap ? Array.from(activeMap.values()).map((entry) => entry.participant) : [];
+    const effectiveStatus =
+      room.status === 'ended' ? 'ended' : participants.length > 0 ? 'live' : room.status;
+    return {
+      roomId: room.roomId,
+      code: room.code,
+      title: room.title,
+      subject: room.subject,
+      gradeLevel: room.gradeLevel,
+      department: room.department,
+      targetTrack: room.targetTrack,
+      notes: room.notes,
+      scheduledFor: room.scheduledFor,
+      status: effectiveStatus,
+      teacherId: room.teacherId,
+      teacherName: room.teacherName,
+      teacherEmail: room.teacherEmail,
+      invitedStudents: room.invitedStudents,
+      sharePath: room.sharePath,
+      createdAt: room.createdAt,
+      endedAt: room.endedAt,
+      activeParticipantCount: participants.length,
+      participants,
+    };
+  };
+
+  const broadcastJson = (socketSet: Iterable<WebSocket>, payload: unknown, exceptWs?: WebSocket) => {
+    const serialized = JSON.stringify(payload);
+    for (const sock of socketSet) {
+      if (sock !== exceptWs && sock.readyState === WebSocket.OPEN) {
+        try {
+          sock.send(serialized);
+        } catch {
+          // Ignore broken socket
+        }
+      }
+    }
+  };
+
+  const broadcastToRoom = (roomId: string, payload: unknown, exceptPeerId?: string) => {
+    const map = roomSockets.get(roomId);
+    if (!map) return;
+    const serialized = JSON.stringify(payload);
+    for (const [pid, entry] of map.entries()) {
+      if (pid !== exceptPeerId && entry.ws.readyState === WebSocket.OPEN) {
+        try {
+          entry.ws.send(serialized);
+        } catch {
+          // Ignore broken socket
+        }
+      }
+    }
+  };
+
+  const broadcastNotificationEvent = (eventType: string, room: ServerClassroom) => {
+    broadcastJson(notificationSubscribers, {
+      type: eventType,
+      classroom: serializeClassroomSummary(room),
+      timestamp: new Date().toISOString(),
+    });
+  };
+
+  // GET /api/classrooms — list rooms (optionally filtered for teacher or invited student)
+  app.get('/api/classrooms', (req, res) => {
+    const studentQuery = String(req.query.student || '').trim().toLowerCase();
+    const list = Array.from(classrooms.values())
+      .filter((room) => {
+        if (!studentQuery) return true;
+        return room.invitedStudents.some(
+          (s) =>
+            (s.id && s.id.toLowerCase() === studentQuery) ||
+            (s.studentId && s.studentId.toLowerCase() === studentQuery) ||
+            (s.email && s.email.toLowerCase() === studentQuery) ||
+            (s.name && s.name.toLowerCase().includes(studentQuery))
+        );
+      })
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .map(serializeClassroomSummary);
+
+    return res.json({ classrooms: list });
+  });
+
+  // GET /api/classrooms/:roomId — fetch single classroom metadata
+  app.get('/api/classrooms/:roomId', (req, res) => {
+    const room = classrooms.get(req.params.roomId);
+    if (!room) {
+      return res.status(404).json({ error: 'Classroom session not found.' });
+    }
+    return res.json({ classroom: serializeClassroomSummary(room) });
+  });
+
+  // POST /api/classrooms — teacher creates 1-on-1 / junior classroom session & notifies invited students
+  app.post('/api/classrooms', (req, res) => {
+    const body = req.body || {};
+    const title = String(body.title || '').trim();
+    const subject = String(body.subject || 'Mathematics').trim();
+    const gradeLevel = String(body.gradeLevel || 'JSS2').trim();
+    const department = body.department ? String(body.department).trim().slice(0, 60) : undefined;
+    const trackRaw = String(body.targetTrack || '').toLowerCase();
+    const targetTrack: 'jss' | 'sss' | 'jamb' | 'all' =
+      trackRaw === 'jss' || trackRaw === 'sss' || trackRaw === 'jamb' || trackRaw === 'all'
+        ? trackRaw
+        : /JAMB|UTME/i.test(gradeLevel)
+          ? 'jamb'
+          : /SSS|SS[123]/i.test(gradeLevel)
+            ? 'sss'
+            : /JSS/i.test(gradeLevel)
+              ? 'jss'
+              : 'all';
+    const teacherName = String(body.teacherName || 'Subject Teacher').trim();
+    const teacherId = String(body.teacherId || `tch-${crypto.randomBytes(3).toString('hex')}`).trim();
+    const teacherEmail = body.teacherEmail ? String(body.teacherEmail).trim() : undefined;
+    const notes = body.notes ? String(body.notes).trim().slice(0, 800) : '';
+    const scheduledFor = body.scheduledFor ? String(body.scheduledFor) : new Date().toISOString();
+
+    if (!title) {
+      return res.status(400).json({ error: 'Classroom title is required.' });
+    }
+
+    const rawInvited = Array.isArray(body.invitedStudents) ? body.invitedStudents : [];
+    const invitedStudents: ServerInvitedStudent[] = rawInvited
+      .filter((s: any) => s && typeof s.name === 'string' && s.name.trim())
+      .map((s: any, idx: number) => ({
+        id: String(s.id || `stu-${Date.now()}-${idx}`),
+        studentId: s.studentId ? String(s.studentId) : undefined,
+        name: String(s.name).trim(),
+        email: s.email ? String(s.email).trim() : undefined,
+        gradeLevel: String(s.gradeLevel || gradeLevel).trim(),
+      }));
+
+    const roomId = `${targetTrack}-${crypto.randomBytes(4).toString('hex')}`;
+    const code = `${roomId.slice(-8, -4).toUpperCase()}-${roomId.slice(-4).toUpperCase()}`;
+    const room: ServerClassroom = {
+      roomId,
+      code,
+      title,
+      subject,
+      gradeLevel,
+      department,
+      targetTrack,
+      notes,
+      scheduledFor,
+      status: 'scheduled',
+      teacherId,
+      teacherName,
+      teacherEmail,
+      invitedStudents,
+      sharePath: `/classroom/${roomId}`,
+      createdAt: new Date().toISOString(),
+      chatMessages: [],
+      whiteboardStrokes: [],
+    };
+
+    classrooms.set(roomId, room);
+    persistClassroomsToDisk();
+    broadcastNotificationEvent('classroom:invited', room);
+
+    return res.status(201).json({
+      success: true,
+      classroom: serializeClassroomSummary(room),
+    });
+  });
+
+  // POST /api/classrooms/:roomId/invite — add more selected students & push real-time notification
+  app.post('/api/classrooms/:roomId/invite', (req, res) => {
+    const room = classrooms.get(req.params.roomId);
+    if (!room) {
+      return res.status(404).json({ error: 'Classroom session not found.' });
+    }
+    const additions = Array.isArray(req.body?.invitedStudents) ? req.body.invitedStudents : [];
+    for (const s of additions) {
+      if (!s || typeof s.name !== 'string' || !s.name.trim()) continue;
+      const incomingId = String(s.id || s.studentId || s.email || s.name).trim().toLowerCase();
+      const exists = room.invitedStudents.some(
+        (existing) =>
+          String(existing.id).toLowerCase() === incomingId ||
+          (existing.email && s.email && existing.email.toLowerCase() === String(s.email).toLowerCase()) ||
+          existing.name.toLowerCase() === s.name.trim().toLowerCase()
+      );
+      if (!exists) {
+        room.invitedStudents.push({
+          id: String(s.id || `stu-${crypto.randomBytes(3).toString('hex')}`),
+          studentId: s.studentId ? String(s.studentId) : undefined,
+          name: s.name.trim(),
+          email: s.email ? String(s.email).trim() : undefined,
+          gradeLevel: String(s.gradeLevel || room.gradeLevel).trim(),
+        });
+      }
+    }
+    persistClassroomsToDisk();
+    broadcastNotificationEvent('classroom:invited', room);
+    return res.json({ success: true, classroom: serializeClassroomSummary(room) });
+  });
+
+  // POST /api/classrooms/:roomId/end — host teacher ends session for everyone
+  app.post('/api/classrooms/:roomId/end', (req, res) => {
+    const room = classrooms.get(req.params.roomId);
+    if (!room) {
+      return res.status(404).json({ error: 'Classroom session not found.' });
+    }
+    room.status = 'ended';
+    room.endedAt = new Date().toISOString();
+    persistClassroomsToDisk();
+    broadcastToRoom(room.roomId, {
+      type: 'classroom:ended',
+      roomId: room.roomId,
+      endedAt: room.endedAt,
+    });
+    broadcastNotificationEvent('classroom:ended', room);
+    return res.json({ success: true, classroom: serializeClassroomSummary(room) });
+  });
+
+  // DELETE /api/classrooms/:roomId
+  app.delete('/api/classrooms/:roomId', (req, res) => {
+    const existed = classrooms.delete(req.params.roomId);
+    roomSockets.delete(req.params.roomId);
+    if (existed) persistClassroomsToDisk();
+    return res.json({ success: true, deleted: existed });
+  });
+
+  // Attach WebSocket Server for Live Classroom Rooms & Instant Student Notifications
+  // Use noServer + explicit upgrade routing so other HTTP upgrade paths are not aborted with 400 by ws.
+  const wss = new WebSocketServer({ noServer: true });
+  httpServer.on('upgrade', (req, socket, head) => {
+    let pathname = '';
+    try {
+      pathname = new URL(req.url || '/', 'http://127.0.0.1').pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+    if (pathname === '/ws/classroom') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (ws) => {
+    let joinedRoomId: string | null = null;
+    let joinedPeerId: string | null = null;
+
+    ws.on('message', (raw) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'subscribe_notifications') {
+        notificationSubscribers.add(ws);
+        ws.send(JSON.stringify({ type: 'notifications:subscribed' }));
+        return;
+      }
+
+      if (msg.type === 'join_room') {
+        const roomId = String(msg.roomId || '').trim();
+        const room = classrooms.get(roomId);
+        if (!room) {
+          ws.send(JSON.stringify({ type: 'room:error', error: 'Classroom not found or expired.' }));
+          return;
+        }
+        const user = msg.user || {};
+        const peerId = String(user.peerId || `peer-${crypto.randomBytes(4).toString('hex')}`);
+        const participant: ServerParticipant = {
+          peerId,
+          userId: String(user.id || peerId),
+          name: String(user.name || 'Participant').trim().slice(0, 80),
+          role: user.role === 'teacher' ? 'teacher' : 'student',
+          gradeLevel: user.gradeLevel ? String(user.gradeLevel) : undefined,
+          micOn: Boolean(user.micOn ?? true),
+          camOn: Boolean(user.camOn ?? true),
+          screenSharing: false,
+          handRaised: false,
+          joinedAt: new Date().toISOString(),
+        };
+
+        // Leave previous room if switching
+        if (joinedRoomId && joinedPeerId) {
+          const prevMap = roomSockets.get(joinedRoomId);
+          prevMap?.delete(joinedPeerId);
+        }
+
+        joinedRoomId = roomId;
+        joinedPeerId = peerId;
+        if (!roomSockets.has(roomId)) roomSockets.set(roomId, new Map());
+        const map = roomSockets.get(roomId)!;
+        map.set(peerId, { ws, participant });
+
+        if (room.status === 'scheduled') {
+          room.status = 'live';
+          persistClassroomsToDisk();
+        }
+
+        // Send initial authoritative room snapshot to joining client
+        ws.send(
+          JSON.stringify({
+            type: 'room:state',
+            selfPeerId: peerId,
+            classroom: serializeClassroomSummary(room),
+            participants: Array.from(map.values()).map((entry) => entry.participant),
+            chatMessages: room.chatMessages.slice(-150),
+            whiteboardStrokes: room.whiteboardStrokes.slice(-500),
+          })
+        );
+
+        // Broadcast presence join to all other participants in room
+        broadcastToRoom(
+          roomId,
+          {
+            type: 'participant:joined',
+            participant,
+          },
+          peerId
+        );
+        broadcastNotificationEvent('classroom:updated', room);
+        return;
+      }
+
+      if (!joinedRoomId || !joinedPeerId) return;
+      const room = classrooms.get(joinedRoomId);
+      const map = roomSockets.get(joinedRoomId);
+      const selfEntry = map?.get(joinedPeerId);
+      if (!room || !map || !selfEntry) return;
+
+      if (msg.type === 'media_state') {
+        if (typeof msg.micOn === 'boolean') selfEntry.participant.micOn = msg.micOn;
+        if (typeof msg.camOn === 'boolean') selfEntry.participant.camOn = msg.camOn;
+        if (typeof msg.screenSharing === 'boolean') selfEntry.participant.screenSharing = msg.screenSharing;
+        broadcastToRoom(joinedRoomId, {
+          type: 'participant:updated',
+          participant: selfEntry.participant,
+        });
+        return;
+      }
+
+      if (msg.type === 'hand_toggle') {
+        selfEntry.participant.handRaised = Boolean(msg.raised);
+        broadcastToRoom(joinedRoomId, {
+          type: 'participant:updated',
+          participant: selfEntry.participant,
+        });
+        return;
+      }
+
+      if (msg.type === 'reaction') {
+        const allowed = ['👍', '👏', '💡', '❤️', '✋', '🎉'];
+        const emoji = allowed.includes(msg.emoji) ? msg.emoji : '👍';
+        broadcastToRoom(joinedRoomId, {
+          type: 'reaction',
+          peerId: joinedPeerId,
+          name: selfEntry.participant.name,
+          emoji,
+          id: `${joinedPeerId}-${Date.now()}`,
+        });
+        return;
+      }
+
+      if (msg.type === 'chat_message') {
+        const text = String(msg.text || '').trim().slice(0, 600);
+        if (!text) return;
+        const msgId = msg.id && typeof msg.id === 'string' ? msg.id : `msg-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+        if (room.chatMessages.some((m) => m.id === msgId)) return; // Idempotent
+        const chatItem: ServerChatMessage = {
+          id: msgId,
+          roomId: joinedRoomId,
+          senderId: selfEntry.participant.userId,
+          senderName: selfEntry.participant.name,
+          senderRole: selfEntry.participant.role,
+          text,
+          timestamp: new Date().toISOString(),
+        };
+        room.chatMessages.push(chatItem);
+        if (room.chatMessages.length > 200) room.chatMessages.shift();
+        persistClassroomsToDisk();
+        broadcastToRoom(joinedRoomId, {
+          type: 'chat:message',
+          message: chatItem,
+        });
+        return;
+      }
+
+      if (msg.type === 'whiteboard_stroke' && msg.stroke && Array.isArray(msg.stroke.points)) {
+        const strokeId = String(msg.stroke.id || `str-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`);
+        if (room.whiteboardStrokes.some((s) => s.id === strokeId)) return; // Idempotent
+        const stroke: ServerWhiteboardStroke = {
+          id: strokeId,
+          color: String(msg.stroke.color || '#F59E0B').slice(0, 20),
+          size: Math.min(24, Math.max(1, Number(msg.stroke.size) || 3)),
+          isEraser: Boolean(msg.stroke.isEraser),
+          points: msg.stroke.points
+            .slice(0, 400)
+            .map((p: any) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 })),
+          authorName: selfEntry.participant.name,
+        };
+        room.whiteboardStrokes.push(stroke);
+        if (room.whiteboardStrokes.length > 800) room.whiteboardStrokes.shift();
+        broadcastToRoom(
+          joinedRoomId,
+          {
+            type: 'whiteboard:stroke',
+            stroke,
+          },
+          joinedPeerId
+        );
+        return;
+      }
+
+      if (msg.type === 'whiteboard_clear') {
+        room.whiteboardStrokes = [];
+        persistClassroomsToDisk();
+        broadcastToRoom(joinedRoomId, { type: 'whiteboard:clear' });
+        return;
+      }
+
+      if (msg.type === 'webrtc_signal' && msg.targetPeerId && msg.signal) {
+        const targetEntry = map.get(String(msg.targetPeerId));
+        if (targetEntry && targetEntry.ws.readyState === WebSocket.OPEN) {
+          targetEntry.ws.send(
+            JSON.stringify({
+              type: 'webrtc:signal',
+              fromPeerId: joinedPeerId,
+              fromParticipant: selfEntry.participant,
+              signal: msg.signal,
+            })
+          );
+        }
+        return;
+      }
+
+      if (msg.type === 'leave_room') {
+        map.delete(joinedPeerId);
+        broadcastToRoom(joinedRoomId, {
+          type: 'participant:left',
+          peerId: joinedPeerId,
+        });
+        broadcastNotificationEvent('classroom:updated', room);
+        joinedRoomId = null;
+        joinedPeerId = null;
+      }
+    });
+
+    ws.on('close', () => {
+      notificationSubscribers.delete(ws);
+      if (joinedRoomId && joinedPeerId) {
+        const map = roomSockets.get(joinedRoomId);
+        const room = classrooms.get(joinedRoomId);
+        if (map) {
+          map.delete(joinedPeerId);
+          broadcastToRoom(joinedRoomId, {
+            type: 'participant:left',
+            peerId: joinedPeerId,
+          });
+          if (room) {
+            broadcastNotificationEvent('classroom:updated', room);
+          }
+        }
+      }
+    });
+  });
+
   // Vite middleware for development vs static serve for production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true, host: '0.0.0.0', port: 3000 },
+      server: { middlewareMode: true, hmr: false, ws: false, host: '0.0.0.0', port: 3000 },
       appType: 'spa',
     });
 
-    app.get('/secure-console/:token', async (req, res, next) => {
-      if (!isValidPortalToken(req.params.token)) {
+    // Direct /admin endpoint for Administrative Portal / Backend (Master Key protected)
+    app.get(['/admin', '/admin/'], async (req, res, next) => {
+      try {
+        const indexPath = path.join(process.cwd(), 'index.html');
+        let html = injectEnclaveMeta(fs.readFileSync(indexPath, 'utf8'));
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        applyEnclaveHeaders(res);
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
+    // Direct shared classroom link (/classroom/:roomId)
+    app.get('/classroom/:roomId', async (req, res, next) => {
+      try {
+        const indexPath = path.join(process.cwd(), 'index.html');
+        let html = fs.readFileSync(indexPath, 'utf8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
+    app.get('/:slug/:token', async (req, res, next) => {
+      const slug = (req.params.slug || '').trim().toLowerCase();
+      if (slug !== activePortalConfig.slug && slug !== DEFAULT_PORTAL_SLUG) {
+        return next();
+      }
+      if (!isValidPortalAccess(slug, req.params.token)) {
         return res.status(404).type('text/plain').send('Not Found');
       }
       try {
         const indexPath = path.join(process.cwd(), 'index.html');
-        let html = fs.readFileSync(indexPath, 'utf8');
-        html = html.replace(
-          '</head>',
-          '    <meta name="robots" content="noindex, nofollow, noarchive" />\n    <script>window.__I365_SECURE_ENCLAVE__ = true;</script>\n  </head>'
-        );
+        let html = injectEnclaveMeta(fs.readFileSync(indexPath, 'utf8'));
         html = await vite.transformIndexHtml(req.originalUrl, html);
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-        res.setHeader('Referrer-Policy', 'no-referrer');
-        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+        applyEnclaveHeaders(res);
         return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+      } catch (err) {
+        return next(err);
+      }
+    });
+
+    // When Vite HMR/WS is disabled (ws: false, hmr: false), Vite 6 still injects /@vite/client
+    // which attempts to open a WebSocket on port 24678 and logs "WebSocket closed without opened."
+    // Preserve all /@vite/client exports (CSS updates, createHotContext, ErrorOverlay) while
+    // neutralizing only the unused HMR WebSocket transport.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result) return next();
+        let code = result.code;
+        const wsNoop = `async connect() { return; }, async disconnect() { return; }, send() {}`;
+        code = code.replace(
+          /async connect\(handlers\)\s*\{[\s\S]*?throw e;\s*\}\s*\},\s*async disconnect\(\)\s*\{[\s\S]*?\},\s*send\(data\)\s*\{[\s\S]*?\}/,
+          wsNoop
+        );
+        return res
+          .status(200)
+          .set({
+            'Content-Type': 'application/javascript; charset=utf-8',
+            'Cache-Control': 'no-cache',
+          })
+          .end(code);
       } catch (err) {
         return next(err);
       }
@@ -1987,20 +2976,31 @@ Return ONLY valid JSON matching this schema:
   } else {
     const distPath = path.join(process.cwd(), 'dist');
 
-    app.get('/secure-console/:token', (req, res) => {
-      if (!isValidPortalToken(req.params.token)) {
+    // Direct /admin endpoint for Administrative Portal / Backend (Master Key protected)
+    app.get(['/admin', '/admin/'], (_req, res) => {
+      const indexPath = path.join(distPath, 'index.html');
+      const html = injectEnclaveMeta(fs.readFileSync(indexPath, 'utf8'));
+      applyEnclaveHeaders(res);
+      return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
+    });
+
+    // Direct shared classroom link (/classroom/:roomId)
+    app.get('/classroom/:roomId', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+
+    app.get('/:slug/:token', (req, res, next) => {
+      const slug = (req.params.slug || '').trim().toLowerCase();
+      if (slug !== activePortalConfig.slug && slug !== DEFAULT_PORTAL_SLUG) {
+        return next();
+      }
+      if (!isValidPortalAccess(slug, req.params.token)) {
         return res.status(404).type('text/plain').send('Not Found');
       }
       const indexPath = path.join(distPath, 'index.html');
-      let html = fs.readFileSync(indexPath, 'utf8');
-      html = html.replace(
-        '</head>',
-        '    <meta name="robots" content="noindex, nofollow, noarchive" />\n    <script>window.__I365_SECURE_ENCLAVE__ = true;</script>\n  </head>'
-      );
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-      res.setHeader('Referrer-Policy', 'no-referrer');
-      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      const html = injectEnclaveMeta(fs.readFileSync(indexPath, 'utf8'));
+      applyEnclaveHeaders(res);
       return res.status(200).set({ 'Content-Type': 'text/html' }).end(html);
     });
 
@@ -2010,9 +3010,11 @@ Return ONLY valid JSON matching this schema:
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
-    console.log(`Private Admin Backend Link: /secure-console/${ADMIN_PORTAL_TOKEN}`);
+    console.log(`Admin Portal Link: /admin`);
+    console.log(`Private Custom Admin Link: /${activePortalConfig.slug}/${activePortalConfig.token}`);
+    console.log(`WebSocket Classroom Server active at /ws/classroom`);
   });
 }
 

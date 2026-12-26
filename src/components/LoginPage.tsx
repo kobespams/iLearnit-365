@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { UserRole, StudentDetail, RegisteredUser } from '../types';
+import { UserRole, StudentDetail } from '../types';
 import { 
   GraduationCap, 
   BookOpen, 
@@ -24,8 +24,6 @@ import {
   authenticateByPin, 
   authenticateByEmail, 
   userToStudentDetail,
-  getRegisteredUsers,
-  getRegisteredStudents,
   saveActiveRegisteredSession,
 } from '../services/authStorage';
 import { reportPublicActivity } from '../services/emailAndActivityService';
@@ -43,7 +41,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onNavigateToRegister
 }) => {
   const [selectedRole, setSelectedRole] = useState<'student' | 'teacher' | 'parent'>('student');
-  const [loginMethod, setLoginMethod] = useState<'pin' | 'quick_select' | 'email'>('pin');
+  const [loginMethod, setLoginMethod] = useState<'pin' | 'email'>('pin');
 
   // Sign In Inputs
   const [pinInput, setPinInput] = useState<string>('');
@@ -55,13 +53,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   // UI Feedback States
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Real registered users list
-  const registeredUsers = getRegisteredUsers();
-  const registeredStudents = getRegisteredStudents();
-
-  // Matched student when typing 4-digit PIN
-  const matchedUser = pinInput.length >= 4 ? authenticateByPin(pinInput) : undefined;
 
   const handleThemeChange = (themeMode: ThemeMode) => {
     setCurrentTheme(themeMode);
@@ -125,21 +116,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       });
       onLoginSuccess(user.role, studentDetail);
     }
-  };
-
-  const handleQuickSelectUser = (user: RegisteredUser) => {
-    saveActiveRegisteredSession(user);
-    const studentDetail = userToStudentDetail(user);
-    void reportPublicActivity({
-      activityType: 'USER_LOGIN_PROFILE',
-      actorRole: user.role,
-      actorName: user.name,
-      actorEmail: user.email,
-      actorId: user.studentId,
-      targetResource: `${user.role.toUpperCase()} Portal`,
-      details: `Accessed ${user.role} dashboard via Registered Profiles selector.`,
-    });
-    onLoginSuccess(user.role, studentDetail);
   };
 
   return (
@@ -251,36 +227,31 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="flex items-center gap-1 bg-[#ECF0F6] dark:bg-slate-800 p-1 rounded-xl border border-[#D8DFEA] dark:border-slate-700">
               <button
                 type="button"
-                onClick={() => setLoginMethod('pin')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                onClick={() => {
+                  setLoginMethod('pin');
+                  setErrorMessage(null);
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   loginMethod === 'pin'
                     ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-[#5B6A88] dark:text-slate-300 hover:text-[#0B1D3A]'
+                    : 'text-[#5B6A88] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white'
                 }`}
               >
                 4-Digit PIN
               </button>
               <button
                 type="button"
-                onClick={() => setLoginMethod('quick_select')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  loginMethod === 'quick_select'
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-[#5B6A88] dark:text-slate-300 hover:text-[#0B1D3A]'
-                }`}
-              >
-                Registered Profiles ({registeredUsers.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoginMethod('email')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                onClick={() => {
+                  setLoginMethod('email');
+                  setErrorMessage(null);
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   loginMethod === 'email'
                     ? 'bg-[#0B1D3A] dark:bg-slate-700 text-white shadow-sm'
-                    : 'text-[#5B6A88] dark:text-slate-300 hover:text-[#0B1D3A]'
+                    : 'text-[#5B6A88] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white'
                 }`}
               >
-                Email
+                Email &amp; Password
               </button>
             </div>
           </div>
@@ -315,90 +286,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </p>
               </div>
 
-              {/* Real-time matched profile preview card */}
-              {matchedUser && (
-                <div className="bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-slate-800 dark:to-slate-800/90 border border-emerald-300 dark:border-emerald-700 rounded-2xl p-4 flex items-center justify-between gap-4 animate-fadeIn">
-                  <div className="flex items-center gap-3">
-                    <img src={matchedUser.avatar} alt="" className="w-10 h-10 rounded-xl object-cover border border-emerald-400" />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-sora font-bold text-sm text-[#0B1D3A] dark:text-white">{matchedUser.name}</span>
-                        <span className="bg-emerald-100 text-emerald-800 text-[10px] font-mono font-bold px-1.5 py-0.2 rounded">
-                          {matchedUser.role.toUpperCase()}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#5B6A88] dark:text-slate-300">{matchedUser.gradeLevel || matchedUser.email}</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickSelectUser(matchedUser)}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition cursor-pointer shadow-sm shrink-0"
-                  >
-                    Confirm & Enter →
-                  </button>
-                </div>
-              )}
-
               <button
                 type="submit"
                 className="w-full bg-[#0B1D3A] hover:bg-[#132C54] dark:bg-blue-600 dark:hover:bg-blue-700 text-white font-sora font-bold text-sm py-4 rounded-2xl transition flex items-center justify-center gap-2 cursor-pointer shadow-lg"
               >
                 <LogIn className="w-4 h-4" />
-                <span>Verify PIN & Sign In</span>
+                <span>Verify PIN &amp; Sign In</span>
               </button>
+
+              <p className="text-[11px] text-[#5B6A88] dark:text-slate-400 text-center">
+                Registered user profiles and records are protected and accessible only to administrators.
+              </p>
             </form>
-          )}
-
-          {/* METHOD 2: QUICK SELECT FROM REAL REGISTERED PROFILES */}
-          {loginMethod === 'quick_select' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-mono font-bold text-[#5B6A88] dark:text-slate-400 uppercase">
-                  Real Registered Users on This App
-                </span>
-                <span className="text-xs font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                  {registeredUsers.length} Active Records
-                </span>
-              </div>
-
-              <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-                {registeredUsers.map((user) => (
-                  <div
-                    key={user.id}
-                    onClick={() => handleQuickSelectUser(user)}
-                    className="bg-[#F6F8FB] dark:bg-slate-800/70 hover:bg-blue-50 dark:hover:bg-slate-800 border border-[#D8DFEA] dark:border-slate-700 hover:border-blue-400 rounded-2xl p-4 flex items-center justify-between gap-4 transition cursor-pointer group"
-                  >
-                    <div className="flex items-center gap-3">
-                      <img src={user.avatar} alt="" className="w-11 h-11 rounded-2xl object-cover border border-slate-300 dark:border-slate-600" />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="font-sora font-bold text-sm text-[#0B1D3A] dark:text-white group-hover:text-blue-600">
-                            {user.name}
-                          </h4>
-                          <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full ${
-                            user.role === 'teacher'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                              : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                          }`}>
-                            {user.role === 'teacher' ? 'Faculty' : 'Student'}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#5B6A88] dark:text-slate-400 mt-0.5">
-                          {user.gradeLevel || user.schoolName} • ID: <span className="font-mono text-[#0B1D3A] dark:text-slate-300 font-semibold">{user.studentId}</span>
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="text-[11px] font-mono font-bold bg-white dark:bg-slate-900 border border-[#D8DFEA] dark:border-slate-700 text-[#0B1D3A] dark:text-slate-200 px-2.5 py-1 rounded-xl">
-                        PIN: {user.pin}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
           )}
 
           {/* METHOD 3: EMAIL & PASSWORD */}

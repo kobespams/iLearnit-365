@@ -154,7 +154,14 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,svg,woff,woff2,md}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/secure-console\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/ws\//,
+            /^\/admin(?:\/|$)/,
+            /^\/classroom(?:\/|$)/,
+            /^\/secure-console\//,
+            /^\/[a-z0-9][a-z0-9-]{2,38}[a-z0-9]\/[A-Za-z0-9_-]{12,}(?:\/|$)/,
+          ],
           cleanupOutdatedCaches: true,
           runtimeCaching: [
             {
@@ -196,7 +203,8 @@ export default defineConfig(() => {
       },
     },
     server: {
-      hmr: process.env.DISABLE_HMR !== 'true',
+      hmr: false,
+      ws: false as const,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
   };

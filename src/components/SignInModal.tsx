@@ -25,8 +25,6 @@ export const SignInModal: React.FC<SignInModalProps> = ({
 
   if (!isOpen) return null;
 
-  const matchedUser = pin.length >= 4 ? authenticateByPin(pin) : undefined;
-
   const handleRoleChange = (role: UserRole) => {
     setSelectedRole(role);
     setErrorMessage(null);
@@ -174,19 +172,14 @@ export const SignInModal: React.FC<SignInModalProps> = ({
               </label>
               <div className="relative">
                 <input
-                  type="text"
+                  type="password"
                   required
                   maxLength={8}
                   value={pin}
-                  onChange={(e) => setPin(e.target.value)}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                   placeholder="Enter 4-digit PIN..."
                   className="w-full bg-[#F6F8FB] border border-[#D8DFEA] rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-[#0B1D3A] focus:outline-none focus:border-[#132C54]"
                 />
-                {matchedUser && (
-                  <div className="absolute right-2 top-2 bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1">
-                    <Check className="w-3 h-3 text-emerald-600" /> {matchedUser.name}
-                  </div>
-                )}
               </div>
             </div>
           ) : (

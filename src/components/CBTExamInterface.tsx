@@ -33,6 +33,15 @@ import { generateContent } from '../services/api';
 import { saveAIOutputRecord } from '../services/aiTransparencyService';
 import { recordAuditAction } from '../services/auditTrailService';
 import { reportPublicActivity } from '../services/emailAndActivityService';
+import { findRegisteredUserByRegistrationId } from '../services/authStorage';
+import {
+  extractCanonicalClassLevel,
+  getInitials,
+  inferDepartmentFromGrade,
+  isJambUser,
+  isSafeAvatarUrl,
+} from '../services/deviceAndPhotoService';
+import { RegisteredUser } from '../types';
 import {
   CBTExamConfig,
   CBTQuestion,
@@ -113,14 +122,58 @@ export const CBTExamInterface: React.FC<CBTExamInterfaceProps> = ({
   );
   const [randomJumpMode, setRandomJumpMode] = useState<boolean>(true);
 
-  // Candidate Identity
+  // Registration ID Verification Gate (CBT is accessed strictly via verified Registration ID)
+  const [regIdInput, setRegIdInput] = useState<string>(currentUser?.studentId || '');
+  const [regIdError, setRegIdError] = useState<string | null>(null);
+  const [verifiedCandidate, setVerifiedCandidate] = useState<RegisteredUser | null>(null);
+
+  const applyVerifiedCandidate = (user: RegisteredUser) => {
+    setVerifiedCandidate(user);
+    setRegIdError(null);
+    const canonical = extractCanonicalClassLevel(user.gradeLevel);
+    if (canonical === 'JSS1' || canonical === 'JSS2' || canonical === 'JSS3') {
+      setActiveLevelFilter(canonical);
+      const match = allExamsCombined.find((e) => e.level === canonical);
+      if (match) setSelectedExam(match);
+    } else if (canonical === 'SSS1' || canonical === 'SSS2' || canonical === 'SSS3') {
+      const match = allExamsCombined.find((e) => e.level === canonical);
+      if (match) {
+        setActiveLevelFilter(canonical);
+        setSelectedExam(match);
+      } else {
+        setActiveLevelFilter('All');
+      }
+    } else {
+      setActiveLevelFilter('All');
+    }
+  };
+
+  const handleVerifyRegistrationId = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = regIdInput.trim();
+    if (!cleaned) {
+      setRegIdError('Please enter your official iLearnit-365 Registration ID.');
+      return;
+    }
+    const found = findRegisteredUserByRegistrationId(cleaned);
+    if (!found) {
+      setRegIdError(
+        'Registration ID not found. Enter a valid registered ID (e.g., i365-STU-8842, i365-STU-9102, i365-SSS1-4101, or i365-JAMB-2026).'
+      );
+      return;
+    }
+    applyVerifiedCandidate(found);
+  };
+
   const candidate = useMemo(
     () => ({
-      name: currentUser?.name || 'Registered Candidate',
-      id: currentUser?.studentId || 'STD-2026-IL365',
-      className: currentUser?.classGrade || selectedExam?.level || 'JSS2',
+      name: verifiedCandidate?.name || currentUser?.name || 'Registered Candidate',
+      id: verifiedCandidate?.studentId || currentUser?.studentId || 'STD-2026-IL365',
+      className: verifiedCandidate?.gradeLevel || currentUser?.classGrade || selectedExam?.level || 'JSS2',
+      avatar: verifiedCandidate?.avatar,
+      department: verifiedCandidate?.department || inferDepartmentFromGrade(verifiedCandidate?.gradeLevel),
     }),
-    [currentUser, selectedExam]
+    [verifiedCandidate, currentUser, selectedExam]
   );
 
   // Active Runner State
@@ -599,8 +652,135 @@ Provide a clear 3-step explanation aligned with the Nigerian NERDC syllabus show
   const flaggedCount = flaggedIds.length;
   const unansweredCount = Math.max(0, sessionQuestions.length - answeredCount);
 
+  // Mandatory Registration ID Verification Gate before entering CBT Exams
+  if (!verifiedCandidate) {
+    return (
+      <div id="cbt-registration-gate" className="max-w-3xl mx-auto px-4 sm:px-6 py-12 space-y-6">
+        <div className="bg-[#0B1D3A] text-white rounded-3xl p-7 sm:p-10 border border-blue-500/30 shadow-2xl space-y-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                <ShieldCheck className="w-4 h-4" />
+                <span>CBT Examination Access Control</span>
+              </div>
+              <h1 className="font-sora font-extrabold text-2xl sm:text-3xl">
+                Verify Registration ID to Start CBT
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-200 max-w-xl leading-relaxed">
+                The Computer-Based Testing (CBT) Examination Page is strictly gated by your registered iLearnit-365 Registration ID. Once verified, exams will automatically load for your exact class level and department.
+              </p>
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold shrink-0 cursor-pointer"
+              >
+                Back
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleVerifyRegistrationId} className="space-y-4">
+            <div>
+              <label className="block text-xs font-mono uppercase text-cyan-200 font-bold mb-1.5">
+                Official Registration ID
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <input
+                  type="text"
+                  value={regIdInput}
+                  onChange={(e) => {
+                    setRegIdInput(e.target.value);
+                    setRegIdError(null);
+                  }}
+                  placeholder="e.g., i365-STU-8842 or i365-JAMB-2026"
+                  className="flex-1 px-4 py-3 rounded-2xl bg-slate-950 border border-cyan-500/40 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400"
+                />
+                <button
+                  type="submit"
+                  className="px-6 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-[#0B1D3A] font-sora font-extrabold text-xs sm:text-sm cursor-pointer shrink-0 shadow-md"
+                >
+                  Verify &amp; Enter CBT
+                </button>
+              </div>
+              {regIdError && (
+                <p className="mt-2 text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-xl px-3.5 py-2">
+                  {regIdError}
+                </p>
+              )}
+            </div>
+          </form>
+
+          {currentUser?.studentId && (
+            <div className="bg-emerald-950/40 border border-emerald-500/35 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs">
+                <div className="font-bold text-emerald-200">Active Registered Session Detected</div>
+                <div className="text-slate-300 font-mono mt-0.5">
+                  {currentUser.name} · ID: <strong>{currentUser.studentId}</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const found = findRegisteredUserByRegistrationId(currentUser.studentId || '');
+                  if (found) applyVerifiedCandidate(found);
+                  else setRegIdError('Active session ID was not found in the registered directory.');
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer shrink-0"
+              >
+                Use My Registered ID
+              </button>
+            </div>
+          )}
+
+          <p className="border-t border-white/15 pt-4 text-[11px] text-slate-300">
+            For student privacy, registered IDs and profiles are managed exclusively by administrators inside the private backend portal.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div id="cbt-exam-interface" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      {/* Verified Candidate Banner */}
+      <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          {isSafeAvatarUrl(verifiedCandidate.avatar) ? (
+            <img
+              src={verifiedCandidate.avatar}
+              alt={verifiedCandidate.name}
+              className="w-10 h-10 rounded-xl object-cover border border-emerald-500/60"
+            />
+          ) : (
+            <div className="w-10 h-10 rounded-xl bg-[#0B1D3A] text-white font-bold text-xs flex items-center justify-center">
+              {getInitials(verifiedCandidate.name)}
+            </div>
+          )}
+          <div className="text-xs">
+            <div className="font-sora font-bold text-emerald-950 dark:text-emerald-100">
+              Verified Candidate: {verifiedCandidate.name}
+            </div>
+            <div className="font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
+              ID: {verifiedCandidate.studentId} · Class: {verifiedCandidate.gradeLevel}
+              {verifiedCandidate.department ? ` · ${verifiedCandidate.department} Dept` : ''}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setVerifiedCandidate(null);
+            setSessionActive(false);
+            setActiveTab('setup');
+          }}
+          className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 text-[11px] font-bold text-emerald-900 dark:text-emerald-200 hover:bg-emerald-100 cursor-pointer"
+        >
+          Switch Registration ID
+        </button>
+      </div>
+
       {/* Proctoring Alert Toast */}
       {infractionNotice && (
         <div

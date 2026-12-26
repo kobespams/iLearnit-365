@@ -21,7 +21,8 @@ export type UserRole =
   | 'module_responses'
   | 'jamb_driller'
   | 'free_preview'
-  | 'jss2_math';
+  | 'jss2_math'
+  | 'live_classroom';
 export type AppTab = 'workbench' | 'code' | 'vision' | 'notes';
 export type DocumentFileType = 'PDF' | 'DOCX' | 'IMG' | 'TXT';
 
@@ -96,8 +97,52 @@ export interface RegisteredUser {
   parentalConsentEmail?: string;
   parentalConsentTimestamp?: string;
   consentCode?: string;
+  department?: StudentDepartment;
+  isJambCandidate?: boolean;
+  jambSubjects?: string[];
+  devicePermissions?: DevicePermissionsState;
+  lastDeviceId?: string;
   subjects: { name: string; score: number; letter: string }[];
   termPerformance?: { term: string; gpa: number; position: string; totalScore: number }[];
+}
+
+export type StudentDepartment =
+  | 'Junior Secondary'
+  | 'Science'
+  | 'Arts & Humanities'
+  | 'Commercial'
+  | 'General';
+
+export type PermissionStatusValue = 'granted' | 'prompt' | 'denied' | 'unavailable';
+
+export interface DevicePermissionsState {
+  camera: PermissionStatusValue;
+  microphone: PermissionStatusValue;
+  notifications: PermissionStatusValue;
+  storage: PermissionStatusValue;
+  updatedAt: string;
+}
+
+export interface RegisteredDeviceRecord {
+  deviceId: string;
+  userId: string;
+  studentId?: string;
+  userName: string;
+  userEmail?: string;
+  userRole: 'student' | 'teacher' | 'parent';
+  userAvatar?: string;
+  gradeLevel: string;
+  department?: string;
+  isJambCandidate?: boolean;
+  deviceType: 'Mobile' | 'Tablet' | 'Desktop';
+  os: string;
+  browser: string;
+  screenSize: string;
+  userAgentShort: string;
+  permissions: DevicePermissionsState;
+  online: boolean;
+  registeredAt: string;
+  lastSeenAt: string;
 }
 
 export interface SecurityAuditRecord {
@@ -204,6 +249,10 @@ export interface StudentDetail {
   parentalConsentVerified?: boolean;
   parentalConsentEmail?: string;
   consentCode?: string;
+  department?: StudentDepartment;
+  isJambCandidate?: boolean;
+  jambSubjects?: string[];
+  devicePermissions?: DevicePermissionsState;
   subjects: { name: string; score: number; letter: string; teacher?: string }[];
   termPerformance?: { term: string; gpa: number; position: string; totalScore: number }[];
 }
@@ -626,4 +675,68 @@ export interface AIOutputRecord {
   reviewNote?: string;
 }
 
+// -------------------------------------------------------------
+// LIVE 1-ON-1 INTERACTIVE CLASSROOM (ZOOM / MEET STYLE)
+// -------------------------------------------------------------
 
+export interface ClassroomInvitedStudent {
+  id: string;
+  studentId?: string;
+  name: string;
+  email?: string;
+  gradeLevel: string;
+}
+
+export interface ClassroomParticipant {
+  peerId: string;
+  userId: string;
+  name: string;
+  role: 'teacher' | 'student';
+  gradeLevel?: string;
+  micOn: boolean;
+  camOn: boolean;
+  screenSharing: boolean;
+  handRaised: boolean;
+  joinedAt: string;
+}
+
+export interface ClassroomChatMessage {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: 'teacher' | 'student';
+  text: string;
+  timestamp: string;
+}
+
+export interface WhiteboardStroke {
+  id: string;
+  color: string;
+  size: number;
+  isEraser?: boolean;
+  points: { x: number; y: number }[];
+  authorName: string;
+}
+
+export interface ClassroomSession {
+  roomId: string;
+  code: string;
+  title: string;
+  subject: string;
+  gradeLevel: string;
+  department?: string;
+  targetTrack?: 'jss' | 'sss' | 'jamb' | 'all';
+  notes?: string;
+  scheduledFor: string;
+  status: 'scheduled' | 'live' | 'ended';
+  teacherId: string;
+  teacherName: string;
+  teacherEmail?: string;
+  invitedStudents: ClassroomInvitedStudent[];
+  sharePath: string;
+  createdAt: string;
+  endedAt?: string;
+  activeParticipantCount?: number;
+  participants?: ClassroomParticipant[];
+}

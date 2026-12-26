@@ -1,14 +1,24 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { UserRole } from '../types';
-import { 
-  User, LogIn, Sparkles, BookOpen, GraduationCap, Users, 
-  LayoutGrid, CheckCircle, KeyRound, ShieldCheck, Shield, 
-  Sun, Moon, Bell, Lock, Palette, ChevronDown, Award,
-  Calculator, HelpCircle, Cloud, Terminal, Menu, X,
-  Layers, ExternalLink
+import {
+  LogIn,
+  GraduationCap,
+  Users,
+  BookOpen,
+  ShieldCheck,
+  Bell,
+  Lock,
+  Palette,
+  ChevronDown,
+  Award,
+  Calculator,
+  HelpCircle,
+  Menu,
+  X,
 } from 'lucide-react';
 import { applyTheme, getInitialTheme, ThemeMode, THEME_OPTIONS } from '../utils/theme';
 import { PWAInstallButton } from './PWAInstallButton';
+import { isSafeAvatarUrl, getInitials } from '../services/deviceAndPhotoService';
 
 interface HeaderProps {
   currentRole: UserRole;
@@ -16,6 +26,9 @@ interface HeaderProps {
   onOpenAuthModal: () => void;
   userSignedIn: boolean;
   userName: string;
+  userRole?: 'student' | 'teacher' | 'parent';
+  userAvatar?: string;
+  isJambCandidate?: boolean;
   onSignOut?: () => void;
   unreadAnnouncementsCount?: number;
   onOpenAnnouncements?: () => void;
@@ -24,22 +37,51 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   currentRole,
   onSelectRole,
-  onOpenAuthModal,
   userSignedIn,
   userName,
+  userRole,
+  userAvatar,
+  isJambCandidate = false,
   onSignOut,
   unreadAnnouncementsCount = 0,
   onOpenAnnouncements,
 }) => {
+  const safeUserRole: 'student' | 'teacher' | 'parent' =
+    userRole === 'teacher' || userRole === 'parent' ? userRole : 'student';
   const [menuOpen, setMenuOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pagesDropdownOpen, setPagesDropdownOpen] = useState(false);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(() => getInitialTheme());
+  const headerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(event.target as Node)) {
+        setPagesDropdownOpen(false);
+        setThemePickerOpen(false);
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPagesDropdownOpen(false);
+        setThemePickerOpen(false);
+        setMenuOpen(false);
+        setMobileNavOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   const handleSelectTheme = (newTheme: ThemeMode) => {
     setTheme(newTheme);
@@ -47,280 +89,278 @@ export const Header: React.FC<HeaderProps> = ({
     setThemePickerOpen(false);
   };
 
-  const currentThemeOption = THEME_OPTIONS.find(t => t.id === theme) || THEME_OPTIONS[0];
-
   const handleNavigate = (role: UserRole) => {
     onSelectRole(role);
     setPagesDropdownOpen(false);
+    setThemePickerOpen(false);
+    setMenuOpen(false);
     setMobileNavOpen(false);
   };
 
+  const isDashboardActive =
+    currentRole === 'student' || currentRole === 'teacher' || currentRole === 'parent';
+  const isExploreActive = [
+    'study_hub',
+    'jamb_driller',
+    'jss2_math',
+    'cyber_security',
+    'results',
+    'cgpa',
+    'support',
+  ].includes(currentRole);
+
+  const navLinkClass = (active: boolean) =>
+    `relative py-1.5 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+      active
+        ? 'text-[#0B1D3A] dark:text-white after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-[18px] after:h-[2px] after:bg-[#2F6FE0]'
+        : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white'
+    }`;
+
   return (
-    <header className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#D8DFEA] dark:border-slate-800 px-4 sm:px-6 lg:px-8 py-3 shadow-sm transition-colors duration-300">
-      <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
-        
-        {/* Brand Logo & Tagline */}
+    <header
+      ref={headerRef}
+      className="sticky top-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-[#D8DFEA] dark:border-slate-800 px-4 sm:px-6 lg:px-8 transition-colors duration-200"
+    >
+      <div className="max-w-7xl mx-auto h-16 flex items-center justify-between gap-6">
+        {/* Zone 1: Clean Brand Wordmark */}
         <button
+          type="button"
           onClick={() => handleNavigate('hub')}
-          className="flex items-center gap-3 text-left group focus:outline-none cursor-pointer shrink-0"
+          className="flex items-center gap-2.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-lg cursor-pointer shrink-0"
         >
-          <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-2xl overflow-hidden shadow-md group-hover:scale-105 group-hover:shadow-blue-500/30 transition-all border border-[#D8DFEA] dark:border-blue-500/40 bg-white p-0.5">
+          <div className="w-9 h-9 rounded-xl overflow-hidden border border-[#D8DFEA] dark:border-slate-700 bg-white p-0.5 shrink-0">
             <img
               src="/ilearnit-santa-emblem.jpg"
-              alt="iLearnit-365 Logo"
+              alt="iLearnit-365"
               referrerPolicy="no-referrer"
-              className="w-full h-full object-contain rounded-xl"
+              className="w-full h-full object-contain rounded-lg"
             />
           </div>
-          <div>
-            <div className="font-sora font-extrabold text-lg sm:text-xl text-[#0B1D3A] dark:text-slate-100 tracking-tight flex items-center gap-1">
-              iLearnit<span className="text-[#CC9A2E]">-365</span>
-            </div>
-            <p className="text-[10px] font-mono tracking-widest uppercase text-[#4C5A75] dark:text-slate-400 font-semibold hidden md:block">
-              Learn. Grow. Achieve.
-            </p>
-          </div>
+          <span className="font-sora font-extrabold text-lg text-[#0B1D3A] dark:text-slate-100 tracking-tight whitespace-nowrap shrink-0">
+            iLearnit<span className="text-[#CC9A2E]">-365</span>
+          </span>
         </button>
 
-        {/* Primary Desktop Navigation Bar */}
-        <nav className="hidden lg:flex items-center gap-1 bg-[#F1F4F9] dark:bg-slate-800/90 p-1.5 rounded-full border border-[#D8DFEA] dark:border-slate-700 text-xs shadow-xs">
-          
+        {/* Zone 2: Clean Single-Line Navigation Links */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden lg:flex items-center gap-7"
+        >
           <button
+            type="button"
             onClick={() => handleNavigate('hub')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'hub'
-                ? 'bg-[#132C54] dark:bg-blue-600 text-white shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
+            className={navLinkClass(currentRole === 'hub')}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
-            <span>Home</span>
+            Home
           </button>
 
           <button
-            onClick={() => handleNavigate('student')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'student'
-                ? 'bg-[#2F6FE0] text-white shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
+            type="button"
+            onClick={() => handleNavigate(userSignedIn ? safeUserRole : 'student')}
+            className={navLinkClass(isDashboardActive)}
           >
-            <GraduationCap className="w-3.5 h-3.5" />
-            <span>Dashboard</span>
+            Dashboard
           </button>
 
           <button
-            onClick={() => handleNavigate('jamb_driller')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'jamb_driller'
-                ? 'bg-emerald-600 text-white shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
-            <span>JAMB Hub</span>
-          </button>
-
-          <button
-            onClick={() => handleNavigate('study_hub')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'study_hub'
-                ? 'bg-emerald-600 text-white shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Lock className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Study Hub</span>
-          </button>
-
-          <button
-            onClick={() => handleNavigate('cbt')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'cbt'
-                ? 'bg-cyan-600 text-white shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-cyan-700 dark:hover:text-cyan-400 hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5 text-cyan-500" />
-            <span>CBT Exams</span>
-          </button>
-
-          <button
-            onClick={() => handleNavigate('results')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'results'
-                ? 'bg-amber-600 text-white shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-amber-700 dark:hover:text-amber-400 hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Award className="w-3.5 h-3.5 text-amber-500" />
-            <span>Transcripts</span>
-          </button>
-
-          <button
+            type="button"
             onClick={() => handleNavigate('free_preview')}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-              currentRole === 'free_preview'
-                ? 'bg-amber-500 text-[#0B1D3A] shadow-sm font-bold'
-                : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-700'
-            }`}
+            className={navLinkClass(currentRole === 'free_preview')}
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-            <span>60s Free Try</span>
+            60s Preview
           </button>
 
-          {/* All Portals Dropdown */}
+          <button
+            type="button"
+            onClick={() => handleNavigate('cbt')}
+            className={navLinkClass(currentRole === 'cbt')}
+          >
+            CBT Exams
+          </button>
+
           <div className="relative">
             <button
-              onClick={() => setPagesDropdownOpen(!pagesDropdownOpen)}
+              type="button"
+              onClick={() => {
+                setPagesDropdownOpen((v) => !v);
+                setThemePickerOpen(false);
+                setMenuOpen(false);
+              }}
               aria-expanded={pagesDropdownOpen}
-              className={`flex items-center gap-1 px-3.5 py-1.5 rounded-full font-semibold transition cursor-pointer ${
-                ['cgpa', 'support', 'teacher', 'parent', 'cyber_security', 'jss2_math'].includes(currentRole)
-                  ? 'bg-indigo-600 text-white shadow-sm font-bold'
-                  : 'text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-700'
-              }`}
+              className={`${navLinkClass(isExploreActive)} inline-flex items-center gap-1`}
             >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Portals</span>
-              <ChevronDown className="w-3 h-3 opacity-70" />
+              <span>Explore</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${pagesDropdownOpen ? 'rotate-180' : ''}`}
+              />
             </button>
 
-            {/* Mega Dropdown Menu */}
             {pagesDropdownOpen && (
-              <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl p-3 z-50 animate-fadeIn space-y-3">
-                
-                {/* Section 1: Academic Tools */}
-                <div>
-                  <div className="px-3 py-1 text-[10px] font-mono font-bold uppercase text-slate-400">
-                    Academic Calculators & Help
+              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-4 w-[440px] bg-white dark:bg-slate-900 border border-[#D8DFEA] dark:border-slate-700 rounded-2xl shadow-xl p-4 z-50 grid grid-cols-2 gap-4">
+                <div className="space-y-1">
+                  <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-[#5B6A88] dark:text-slate-400">
+                    Learning &amp; Exams
                   </div>
-                  <div className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('jss2_math')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Calculator className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>JSS2 Math Studio</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('study_hub')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Study Hub &amp; Chat</span>
+                  </button>
+                  {(!userSignedIn || isJambCandidate) && (
                     <button
-                      onClick={() => handleNavigate('cgpa')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between transition cursor-pointer"
+                      type="button"
+                      onClick={() => handleNavigate('jamb_driller')}
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
                     >
-                      <div className="flex items-center gap-2">
-                        <Calculator className="w-4 h-4 text-emerald-500" />
-                        <span>CGPA & Honors Calculator</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">5.0 / 4.0</span>
+                      <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>JAMB Test Driller</span>
                     </button>
-
-                    <button
-                      onClick={() => handleNavigate('support')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-between transition cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2">
-                        <HelpCircle className="w-4 h-4 text-blue-500" />
-                        <span>Support & Help Desk</span>
-                      </div>
-                      <span className="text-[10px] font-mono text-blue-500 font-bold">24/7 AI</span>
-                    </button>
-
-                    <button
-                      onClick={() => handleNavigate('cyber_security')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition cursor-pointer"
-                    >
-                      <ShieldCheck className="w-4 h-4 text-cyan-500" />
-                      <span>Cybersecurity Curriculum Lab</span>
-                    </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('cyber_security')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
+                    <span>Cybersecurity Lab</span>
+                  </button>
                 </div>
 
-                {/* Section 2: Institutional Roles */}
-                <div className="border-t border-slate-100 dark:border-slate-800 pt-2">
-                  <div className="px-3 py-1 text-[10px] font-mono font-bold uppercase text-slate-400">
-                    Institutional Portals
+                <div className="space-y-1 border-l border-[#ECF0F6] dark:border-slate-800 pl-4">
+                  <div className="px-2.5 pb-1.5 text-[11px] font-semibold text-[#5B6A88] dark:text-slate-400">
+                    Tools &amp; Portals
                   </div>
-                  <div className="space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('results')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Award className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>Transcripts &amp; Results</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('cgpa')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <Calculator className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>CGPA Calculator</span>
+                  </button>
+                  {(!userSignedIn || userRole === 'teacher') && (
                     <button
+                      type="button"
                       onClick={() => handleNavigate('teacher')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition cursor-pointer"
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
                     >
-                      <BookOpen className="w-4 h-4 text-emerald-500" />
-                      <span>Teacher & Classroom Portal</span>
+                      <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span>Teacher Portal</span>
                     </button>
-
+                  )}
+                  {(!userSignedIn || userRole === 'parent') && (
                     <button
+                      type="button"
                       onClick={() => handleNavigate('parent')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition cursor-pointer"
+                      className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
                     >
-                      <Users className="w-4 h-4 text-amber-500" />
-                      <span>Parent / Guardian Portal</span>
+                      <Users className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>Parent Portal</span>
                     </button>
-
-                    <button
-                      onClick={() => handleNavigate('jss2_math')}
-                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-sora font-semibold text-blue-700 dark:text-blue-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 transition cursor-pointer"
-                    >
-                      <Calculator className="w-4 h-4 text-blue-600" />
-                      <span>JSS2 Math Interactive Studio</span>
-                    </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('support')}
+                    className="w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition cursor-pointer"
+                  >
+                    <HelpCircle className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>Support Desk</span>
+                  </button>
                 </div>
               </div>
             )}
           </div>
-
         </nav>
 
-        {/* Right Tools (Offline App, Theme, Bell, Profile, Mobile Menu Button) */}
-        <div className="flex items-center gap-2">
-          <PWAInstallButton
-            userSignedIn={userSignedIn}
-            onRequireAuth={() => handleNavigate('register')}
-            variant="header"
-          />
+        {/* Zone 3: Compact Utility Controls + Primary Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:block">
+            <PWAInstallButton
+              userSignedIn={userSignedIn}
+              onRequireAuth={() => handleNavigate('register')}
+              variant="header"
+            />
+          </div>
 
-          {/* Announcements Notification Bell */}
           <button
             id="header-announcements-bell-btn"
-            onClick={onOpenAnnouncements || (() => handleNavigate('student'))}
-            aria-label="Campus Announcements"
-            className="relative flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#F6F8FB] dark:bg-slate-800 border border-[#D8DFEA] dark:border-slate-700 hover:border-amber-500 text-[#0B1D3A] dark:text-slate-200 transition-all cursor-pointer shadow-sm hover:scale-105"
+            type="button"
+            onClick={onOpenAnnouncements || (() => handleNavigate(userSignedIn ? safeUserRole : 'student'))}
+            aria-label="Announcements"
+            title="Announcements"
+            className="relative flex items-center justify-center w-9 h-9 rounded-lg border border-[#D8DFEA] dark:border-slate-700 text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
-            <Bell className={`w-4 h-4 ${unreadAnnouncementsCount > 0 ? 'text-amber-500 animate-bounce' : 'text-slate-500 dark:text-slate-400'}`} />
+            <Bell className="w-4 h-4" />
             {unreadAnnouncementsCount > 0 && (
-              <span className="absolute -top-1 -right-1 bg-rose-500 text-white text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center ring-2 ring-white dark:ring-slate-900 animate-pulse">
+              <span className="absolute -top-1 -right-1 bg-rose-600 text-white text-[10px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
                 {unreadAnnouncementsCount > 9 ? '9+' : unreadAnnouncementsCount}
               </span>
             )}
           </button>
 
-          {/* Theme Palette Picker */}
           <div className="relative">
             <button
               id="theme-palette-dropdown-btn"
-              onClick={() => setThemePickerOpen(!themePickerOpen)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F6F8FB] dark:bg-slate-800 border border-[#D8DFEA] dark:border-slate-700 hover:border-blue-500 text-[#0B1D3A] dark:text-slate-200 transition-all cursor-pointer shadow-sm"
+              type="button"
+              onClick={() => {
+                setThemePickerOpen((v) => !v);
+                setPagesDropdownOpen(false);
+                setMenuOpen(false);
+              }}
+              aria-label="Switch visual theme"
+              aria-expanded={themePickerOpen}
+              title="Visual Theme"
+              className="flex items-center justify-center w-9 h-9 rounded-lg border border-[#D8DFEA] dark:border-slate-700 text-[#4C5A75] dark:text-slate-300 hover:text-[#0B1D3A] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              <Palette className="w-4 h-4 text-blue-600 dark:text-cyan-400" />
-              <span className="text-[11px] font-bold hidden sm:inline">{currentThemeOption.name.split(' ')[0]}</span>
-              <ChevronDown className="w-3 h-3 opacity-60" />
+              <Palette className="w-4 h-4" />
             </button>
 
             {themePickerOpen && (
-              <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-2 z-50 animate-fadeIn space-y-1">
-                <div className="px-3 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 dark:border-slate-800">
-                  Select Visual Atmosphere
+              <div className="absolute right-0 top-full mt-2 w-60 bg-white dark:bg-slate-900 border border-[#D8DFEA] dark:border-slate-700 rounded-2xl shadow-xl p-2 z-50 space-y-1">
+                <div className="px-3 py-1.5 text-[11px] font-semibold text-[#5B6A88] dark:text-slate-400 border-b border-[#ECF0F6] dark:border-slate-800">
+                  Visual Theme
                 </div>
                 {THEME_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
+                    type="button"
                     onClick={() => handleSelectTheme(opt.id)}
                     className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between transition cursor-pointer ${
                       theme === opt.id
-                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold'
+                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
                         : 'hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200'
                     }`}
                   >
                     <div>
-                      <div className="text-xs font-sora font-semibold">{opt.name}</div>
-                      <div className="text-[10px] text-slate-400">{opt.subtitle}</div>
+                      <div className="text-xs font-semibold">{opt.name}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{opt.subtitle}</div>
                     </div>
                     <div className="flex gap-1 shrink-0">
                       {opt.previewColors.slice(0, 3).map((c, i) => (
-                        <span key={i} className="w-2.5 h-2.5 rounded-full border border-black/10" style={{ backgroundColor: c }} />
+                        <span
+                          key={i}
+                          className="w-2.5 h-2.5 rounded-full border border-black/10"
+                          style={{ backgroundColor: c }}
+                        />
                       ))}
                     </div>
                   </button>
@@ -329,50 +369,83 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {/* User Sign In / Profile */}
           {userSignedIn ? (
             <div className="relative">
               <button
-                onClick={() => setMenuOpen(!menuOpen)}
-                className="flex items-center gap-2 bg-[#F6F8FB] dark:bg-slate-800 border border-[#D8DFEA] dark:border-slate-700 hover:border-[#132C54] dark:hover:border-blue-400 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#0B1D3A] dark:text-slate-200 transition-colors cursor-pointer"
+                type="button"
+                onClick={() => {
+                  setMenuOpen((v) => !v);
+                  setPagesDropdownOpen(false);
+                  setThemePickerOpen(false);
+                }}
+                className="flex items-center gap-2 border border-[#D8DFEA] dark:border-slate-700 hover:border-[#0B1D3A] dark:hover:border-blue-400 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#0B1D3A] dark:text-slate-100 transition-colors cursor-pointer"
               >
-                <div className="w-5 h-5 rounded-full bg-[#132C54] dark:bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">
-                  {userName ? userName.charAt(0).toUpperCase() : 'U'}
-                </div>
-                <span className="max-w-[100px] truncate hidden sm:inline">{userName || 'Active User'}</span>
+                {isSafeAvatarUrl(userAvatar) ? (
+                  <img
+                    src={userAvatar}
+                    alt={userName}
+                    className="w-6 h-6 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-[#0B1D3A] dark:bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">
+                    {getInitials(userName)}
+                  </div>
+                )}
+                <span className="max-w-[100px] truncate hidden sm:inline">
+                  {userName || 'Account'}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-60 hidden sm:inline" />
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 mt-2 w-52 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl py-2 z-50 text-xs">
-                  <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-700">
-                    <p className="font-semibold text-slate-900 dark:text-white">{userName || 'Scholar'}</p>
-                    <p className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">Authenticated ✓</p>
+                <div className="absolute right-0 top-full mt-2 w-56 bg-white dark:bg-slate-900 border border-[#D8DFEA] dark:border-slate-700 rounded-2xl shadow-xl py-2 z-50 text-xs">
+                  <div className="px-4 py-2.5 border-b border-[#ECF0F6] dark:border-slate-800 flex items-center gap-2.5">
+                    {isSafeAvatarUrl(userAvatar) ? (
+                      <img src={userAvatar} alt={userName} className="w-8 h-8 rounded-lg object-cover shrink-0" />
+                    ) : (
+                      <div className="w-8 h-8 rounded-lg bg-[#0B1D3A] text-white flex items-center justify-center font-bold shrink-0">
+                        {getInitials(userName)}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900 dark:text-white truncate">{userName || 'User'}</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize">
+                        {isJambCandidate ? 'JAMB Candidate' : safeUserRole}
+                      </p>
+                    </div>
                   </div>
                   <button
-                    onClick={() => {
-                      setMenuOpen(false);
-                      handleNavigate('study_hub');
-                    }}
-                    className="w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer font-medium"
+                    type="button"
+                    onClick={() => handleNavigate(safeUserRole)}
+                    className="w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer font-semibold"
                   >
-                    <Lock className="w-3.5 h-3.5 text-emerald-500" /> Study Hub & E2EE Chat
+                    <GraduationCap className="w-3.5 h-3.5 text-blue-600" />
+                    My Dashboard
                   </button>
                   <button
-                    onClick={() => {
-                      setMenuOpen(false);
-                      handleNavigate('results');
-                    }}
-                    className="w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-2 cursor-pointer font-medium"
+                    type="button"
+                    onClick={() => handleNavigate('study_hub')}
+                    className="w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer font-medium"
                   >
-                    <Award className="w-3.5 h-3.5 text-amber-500" /> My Results & Transcripts
+                    <Lock className="w-3.5 h-3.5 text-emerald-600" />
+                    Study Hub &amp; Chat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('results')}
+                    className="w-full text-left px-4 py-2 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer font-medium"
+                  >
+                    <Award className="w-3.5 h-3.5 text-amber-600" />
+                    Transcripts &amp; Results
                   </button>
                   {onSignOut && (
                     <button
+                      type="button"
                       onClick={() => {
                         setMenuOpen(false);
                         onSignOut();
                       }}
-                      className="w-full text-left px-4 py-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer border-t border-slate-100 dark:border-slate-700"
+                      className="w-full text-left px-4 py-2 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 cursor-pointer border-t border-[#ECF0F6] dark:border-slate-800 mt-1"
                     >
                       Sign Out
                     </button>
@@ -382,90 +455,124 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => handleNavigate('login')}
-              className="bg-[#0B1D3A] dark:bg-blue-600 hover:bg-[#132C54] dark:hover:bg-blue-700 text-white font-sora font-semibold text-xs px-3.5 py-1.5 sm:px-4 sm:py-2 rounded-full transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+              className="bg-[#0B1D3A] dark:bg-blue-600 hover:bg-[#132C54] dark:hover:bg-blue-700 text-white font-sora font-semibold text-xs sm:text-sm px-4 py-2 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Sign In</span>
             </button>
           )}
 
-          {/* Mobile Hamburger Toggle Button */}
           <button
-            onClick={() => setMobileNavOpen(!mobileNavOpen)}
-            className="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:text-black dark:hover:text-white cursor-pointer"
+            type="button"
+            onClick={() => setMobileNavOpen((v) => !v)}
+            className="lg:hidden flex items-center justify-center w-9 h-9 rounded-lg border border-[#D8DFEA] dark:border-slate-700 text-[#0B1D3A] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             aria-label="Toggle navigation menu"
+            aria-expanded={mobileNavOpen}
           >
             {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
-
       </div>
 
-      {/* Mobile Responsive Navigation Drawer */}
+      {/* Organized Mobile Navigation Drawer */}
       {mobileNavOpen && (
-        <div className="lg:hidden mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 animate-fadeIn text-xs">
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              onClick={() => handleNavigate('hub')}
-              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 font-sora font-bold text-left text-slate-800 dark:text-slate-200"
-            >
-              🏠 Welcome Hub
-            </button>
-            <button
-              onClick={() => handleNavigate('student')}
-              className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 font-sora font-bold text-left text-blue-700 dark:text-blue-300"
-            >
-              🎓 Student Portal
-            </button>
-            <button
-              onClick={() => handleNavigate('study_hub')}
-              className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 font-sora font-bold text-left text-emerald-700 dark:text-emerald-300"
-            >
-              🔐 Study & E2EE Chat
-            </button>
-            <button
-              onClick={() => handleNavigate('cbt')}
-              className="p-2.5 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 font-sora font-bold text-left text-cyan-700 dark:text-cyan-300"
-            >
-              ⚡ CBT Exam Suite
-            </button>
-            <button
-              onClick={() => handleNavigate('results')}
-              className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 font-sora font-bold text-left text-amber-700 dark:text-amber-300"
-            >
-              📊 Results & Transcripts
-            </button>
-            <button
-              onClick={() => handleNavigate('cgpa')}
-              className="p-2.5 rounded-xl bg-purple-50 dark:bg-purple-950/60 font-sora font-bold text-left text-purple-700 dark:text-purple-300"
-            >
-              🧮 CGPA Calculator
-            </button>
-            <button
-              onClick={() => handleNavigate('support')}
-              className="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 font-sora font-bold text-left text-slate-800 dark:text-slate-200"
-            >
-              🛟 Support & Advising
-            </button>
-            <button
-              onClick={() => handleNavigate('jamb_driller')}
-              className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 font-sora font-bold text-left text-emerald-800 dark:text-emerald-300"
-            >
-              🎯 JAMB Scheme &amp; Driller
-            </button>
-            <button
-              onClick={() => handleNavigate('free_preview')}
-              className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/60 font-sora font-bold text-left text-amber-900 dark:text-amber-300"
-            >
-              ⏱️ 60s Free Preview (No Sign-Up)
-            </button>
-            <button
-              onClick={() => handleNavigate('jss2_math')}
-              className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 font-sora font-bold text-left text-blue-800 dark:text-blue-300"
-            >
-              📐 JSS2 Math Interactive Studio
-            </button>
+        <div className="lg:hidden border-t border-[#ECF0F6] dark:border-slate-800 py-4 space-y-4 text-sm">
+          <div className="space-y-1">
+            <div className="px-2 text-[11px] font-semibold text-[#5B6A88] dark:text-slate-400">
+              Main Menu
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleNavigate('hub')}
+                className="px-3 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                Home
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate(userSignedIn ? safeUserRole : 'student')}
+                className="px-3 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('free_preview')}
+                className="px-3 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                60s Preview
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('cbt')}
+                className="px-3 py-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                CBT Exams
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 pt-2 border-t border-[#ECF0F6] dark:border-slate-800">
+            <div className="px-2 text-[11px] font-semibold text-[#5B6A88] dark:text-slate-400">
+              Learning &amp; Tools
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => handleNavigate('jss2_math')}
+                className="px-3 py-2.5 rounded-lg border border-[#D8DFEA] dark:border-slate-700 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                JSS2 Math Studio
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('study_hub')}
+                className="px-3 py-2.5 rounded-lg border border-[#D8DFEA] dark:border-slate-700 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                Study Hub &amp; Chat
+              </button>
+              {(!userSignedIn || isJambCandidate) && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('jamb_driller')}
+                  className="px-3 py-2.5 rounded-lg border border-[#D8DFEA] dark:border-slate-700 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+                >
+                  JAMB Test Driller
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleNavigate('results')}
+                className="px-3 py-2.5 rounded-lg border border-[#D8DFEA] dark:border-slate-700 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                Transcripts
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('cgpa')}
+                className="px-3 py-2.5 rounded-lg border border-[#D8DFEA] dark:border-slate-700 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                CGPA Calculator
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('support')}
+                className="px-3 py-2.5 rounded-lg border border-[#D8DFEA] dark:border-slate-700 font-semibold text-left text-[#0B1D3A] dark:text-slate-100 cursor-pointer"
+              >
+                Support Desk
+              </button>
+            </div>
+          </div>
+
+          <div className="sm:hidden pt-1">
+            <PWAInstallButton
+              userSignedIn={userSignedIn}
+              onRequireAuth={() => handleNavigate('register')}
+              variant="header"
+            />
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { RegisteredUser } from '../types';
+import { DevicePermissionsState, RegisteredDeviceRecord, RegisteredUser } from '../types';
 import { getAdminAuthHeaders } from './admin3FAService';
 
 export type EmailDeliveryStatus = 'SENT' | 'QUEUED_NO_SMTP_SECRET' | 'FAILED';
@@ -85,6 +85,11 @@ export interface ServerRegisteredUserEntry {
   parentalConsentVerified?: boolean;
   ageBracket?: string;
   consentCode?: string;
+  avatar?: string;
+  department?: string;
+  isJambCandidate?: boolean;
+  jambSubjects?: string[];
+  devicePermissions?: DevicePermissionsState;
   registrationTimestamp: string;
   feedbackEmailStatus: EmailDeliveryStatus;
   adminAlertStatus: EmailDeliveryStatus;
@@ -116,6 +121,11 @@ export async function dispatchRegistrationNotifications(
         parentalConsentVerified: user.parentalConsentVerified,
         ageBracket: user.ageBracket,
         consentCode: user.consentCode,
+        avatar: user.avatar,
+        department: user.department,
+        isJambCandidate: user.isJambCandidate,
+        jambSubjects: user.jambSubjects,
+        devicePermissions: user.devicePermissions,
       }),
     });
 
@@ -247,7 +257,8 @@ export async function sendAdminEmailOutreach(payload: {
 
 export async function fetchAdminSecuredRegistry(): Promise<{
   users: ServerRegisteredUserEntry[];
-  counts: { total: number; students: number; teachers: number; parents: number };
+  devices: RegisteredDeviceRecord[];
+  counts: { total: number; students: number; teachers: number; parents: number; devices: number; onlineDevices: number };
   activityLogs: ServerPublicActivityEntry[];
 } | null> {
   const headers = getAdminAuthHeaders();

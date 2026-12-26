@@ -1,25 +1,40 @@
 import React, { useState } from 'react';
-import { ClassGroup, StudentDetail, Announcement, UserRole } from '../types';
+import { ClassGroup, StudentDetail, Announcement, UserRole, ClassroomSession, ClassroomInvitedStudent } from '../types';
 import { generateContent } from '../services/api';
 import { 
   BookOpen, Users, CheckSquare, Sparkles, Plus, Send, FileText, CheckCircle2, 
   ChevronRight, RefreshCw, PenTool, Calculator, BarChart3, TrendingUp, 
-  ArrowRight, Megaphone, Download, Copy, Eye 
+  ArrowRight, Megaphone, Download, Copy, Eye, Video, Link2, Search, Check, Trash2, Power, UserPlus 
 } from 'lucide-react';
 import { JSSAllSubjectsExplorer } from './JSSAllSubjectsExplorer';
 import { ClassQuizAnalytics } from './ClassQuizAnalytics';
 import { StudentAnnouncementsBoard } from './StudentAnnouncementsBoard';
 import { COURSE_ICON_REGISTRY, getCourseIconInfo, convertToPlainTextDocument } from '../utils/courseIconRegistry';
 import { PlainTextDocumentModal } from './PlainTextDocumentModal';
-import { getRegisteredStudents } from '../services/authStorage';
+import { getRegisteredStudents, getRegisteredUsers } from '../services/authStorage';
 import { AITransparencyPanel } from './AITransparencyPanel';
 import {
   getAIOutputRecords,
   reviewOrOverrideAIRecord,
   saveAIOutputRecord,
 } from '../services/aiTransparencyService';
+import {
+  buildClassroomShareUrl,
+  createClassroomSession,
+  deleteClassroomSession,
+  endClassroomSession,
+  JUNIOR_SCHOOL_QUICK_ROSTER,
+} from '../services/classroomService';
 import { recordAuditAction } from '../services/auditTrailService';
 import { AIOutputRecord } from '../types';
+import { ProfilePhotoAndPermissions } from './ProfilePhotoAndPermissions';
+import {
+  extractCanonicalClassLevel,
+  getInitials,
+  inferDepartmentFromGrade,
+  isJambUser,
+  isSafeAvatarUrl,
+} from '../services/deviceAndPhotoService';
 
 const TEACHER_CLASSES_STORAGE_KEY = 'ilearnit_teacher_classes_v1';
 
@@ -33,20 +48,34 @@ interface TeacherPortalProps {
   onDeleteAnnouncement?: (id: string) => void;
   onNavigateRole?: (role: UserRole) => void;
   initialOpenCreateClass?: boolean;
+  liveClassrooms?: ClassroomSession[];
+  onJoinClassroom?: (roomId: string, role?: 'teacher' | 'student') => void;
+  onClassroomsChange?: () => void;
+  teacherProfile?: { id?: string; name?: string; avatar?: string; gradeLevel?: string };
+  onUpdateAvatar?: (avatarDataUrl: string) => void;
 }
 
 export const TeacherPortal: React.FC<TeacherPortalProps> = ({ 
   classes, 
   students,
   announcements = [],
-  onAddAnnouncement = () => {},
+  onAddAnnouncement,
   onMarkAnnouncementRead = () => {},
   onMarkAllAnnouncementsRead = () => {},
   onDeleteAnnouncement,
   onNavigateRole,
   initialOpenCreateClass = false,
+  liveClassrooms = [],
+  onJoinClassroom,
+  onClassroomsChange,
+  teacherProfile,
+  onUpdateAvatar,
 }) => {
-  const [activeTab, setActiveTab] = useState<'classes' | 'analytics' | 'jss-math' | 'broadcasts' | 'grading' | 'ai-lesson-gen' | 'ai-review'>('classes');
+  const [activeTab, setActiveTab] = useState<'classes' | 'live-classes' | 'analytics' | 'jss-math' | 'broadcasts' | 'grading' | 'ai-lesson-gen' | 'ai-review'>('classes');
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [studentClassFilter, setStudentClassFilter] = useState<string>('ALL');
+  const [studentDeptFilter, setStudentDeptFilter] = useState<string>('ALL');
+  const [studentSearch, setStudentSearch] = useState<string>('');
   const [localClasses, setLocalClasses] = useState<ClassGroup[]>(() => {
     try {
       const raw = window.localStorage.getItem(TEACHER_CLASSES_STORAGE_KEY);
@@ -85,9 +114,160 @@ export const TeacherPortal: React.FC<TeacherPortalProps> = ({
     setTimeout(() => setAssignedToast(null), 3500);
   };
 
-  // Real registered students list
+  // Real registered students list (all classes: JSS1–3, SSS1–3, JAMB)
   const registeredStudentsList = getRegisteredStudents();
   const displayStudents = registeredStudentsList.length > 0 ? registeredStudentsList : students;
+  const filteredStudentRecords = displayStudents.filter((st) => {
+    const level = isJambUser(st) ? 'JAMB' : extractCanonicalClassLevel(st.gradeLevel);
+    const dept = st.department || inferDepartmentFromGrade(st.gradeLevel);
+    const matchesClass = studentClassFilter === 'ALL' || level === studentClassFilter;
+    const matchesDept = studentDeptFilter === 'ALL' || dept === studentDeptFilter;
+    const q = studentSearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      st.name.toLowerCase().includes(q) ||
+      (st.studentId || '').toLowerCase().includes(q) ||
+      (st.gradeLevel || '').toLowerCase().includes(q) ||
+      dept.toLowerCase().includes(q);
+    return matchesClass && matchesDept && matchesQuery;
+  });
+
+  // Live 1-on-1 Classroom creation state
+  const [liveTitle, setLiveTitle] = useState('JSS2 Mathematics 1-on-1 Guided Revision');
+  const [liveSubject, setLiveSubject] = useState('Mathematics');
+  const [liveGradeLevel, setLiveGradeLevel] = useState('JSS2');
+  const [liveDepartment, setLiveDepartment] = useState('all');
+  const [liveSchedule, setLiveSchedule] = useState('now');
+  const [liveNotes, setLiveNotes] = useState('');
+  const [liveSearch, setLiveSearch] = useState('');
+  const [selectedInviteIds, setSelectedInviteIds] = useState<string[]>([JUNIOR_SCHOOL_QUICK_ROSTER[3].id]);
+  const [customInviteName, setCustomInviteName] = useState('');
+  const [customInviteEmail, setCustomInviteEmail] = useState('');
+  const [customInviteGrade, setCustomInviteGrade] = useState('JSS2');
+  const [customInvitees, setCustomInvitees] = useState<ClassroomInvitedStudent[]>([]);
+  const [creatingLiveRoom, setCreatingLiveRoom] = useState(false);
+  const [latestCreatedRoom, setLatestCreatedRoom] = useState<ClassroomSession | null>(null);
+  const [copiedShareKey, setCopiedShareKey] = useState<string | null>(null);
+
+  const juniorStudentDirectory: ClassroomInvitedStudent[] = (() => {
+    const merged: ClassroomInvitedStudent[] = getRegisteredUsers()
+      .filter((u) => u.role === 'student')
+      .map((s) => ({
+        id: s.id,
+        studentId: s.studentId,
+        name: s.name,
+        email: s.email,
+        gradeLevel: s.gradeLevel || 'JSS2',
+      }));
+    for (const item of [...JUNIOR_SCHOOL_QUICK_ROSTER, ...customInvitees]) {
+      const exists = merged.some(
+        (m) => m.id.toLowerCase() === item.id.toLowerCase() || m.name.toLowerCase() === item.name.toLowerCase()
+      );
+      if (!exists) merged.push(item);
+    }
+    return merged;
+  })();
+
+  const filteredJuniorDirectory = juniorStudentDirectory.filter((st) => {
+    const q = liveSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      st.name.toLowerCase().includes(q) ||
+      st.gradeLevel.toLowerCase().includes(q) ||
+      (st.email || '').toLowerCase().includes(q)
+    );
+  });
+
+  const toggleInviteeSelection = (id: string) => {
+    setSelectedInviteIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleAddCustomInvitee = () => {
+    if (!customInviteName.trim()) return;
+    const item: ClassroomInvitedStudent = {
+      id: `cust-${Date.now()}`,
+      name: customInviteName.trim(),
+      email: customInviteEmail.trim() || undefined,
+      gradeLevel: customInviteGrade,
+    };
+    setCustomInvitees((prev) => [...prev, item]);
+    setSelectedInviteIds((prev) => [...prev, item.id]);
+    setCustomInviteName('');
+    setCustomInviteEmail('');
+  };
+
+  const handleCreateLiveClassroom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveTitle.trim() || creatingLiveRoom) return;
+    setCreatingLiveRoom(true);
+    try {
+      const invitedStudents = juniorStudentDirectory.filter((st) => selectedInviteIds.includes(st.id));
+      const targetTrack: 'jss' | 'sss' | 'jamb' | 'all' =
+        liveGradeLevel === 'JAMB'
+          ? 'jamb'
+          : liveGradeLevel.startsWith('SSS')
+            ? 'sss'
+            : liveGradeLevel.startsWith('JSS')
+              ? 'jss'
+              : 'all';
+      const room = await createClassroomSession({
+        title: liveTitle.trim(),
+        subject: liveSubject.trim() || 'Mathematics',
+        gradeLevel: liveGradeLevel,
+        department: liveDepartment !== 'all' ? liveDepartment : undefined,
+        targetTrack,
+        notes: liveNotes.trim() || undefined,
+        scheduledFor: liveSchedule === 'now' ? 'now' : liveSchedule,
+        teacherId: teacherProfile?.id || 'teacher-1',
+        teacherName: teacherProfile?.name || 'Dr. Sarah Jenkins',
+        invitedStudents,
+      });
+      setLatestCreatedRoom(room);
+      const invitedNames =
+        invitedStudents.length > 0
+          ? invitedStudents.map((s) => `${s.name} (${s.gradeLevel})`).join(', ')
+          : `${liveGradeLevel} learners`;
+      onAddAnnouncement?.({
+        title: `Live 1-on-1 Class Invite: ${room.title}`,
+        message: `Dr. Sarah Jenkins invited ${invitedNames} to join an interactive ${room.subject} (${room.gradeLevel}) video & whiteboard classroom. Room Code: ${room.code}. Open the shared link or click Join Live Class from your Notification Dashboard.`,
+        author: 'Dr. Sarah Jenkins',
+        authorRole: 'Department Chair • CS & Mathematics',
+        category: 'Academic',
+        priority: 'high',
+        targetAudience: invitedNames,
+        timestamp: 'Just now',
+      });
+      if (onClassroomsChange) onClassroomsChange();
+      showAssignedToast(`Live classroom "${room.title}" created & invites dispatched!`);
+      setLiveNotes('');
+    } catch (err: any) {
+      showAssignedToast(err?.message || 'Could not create classroom session.');
+    } finally {
+      setCreatingLiveRoom(false);
+    }
+  };
+
+  const handleCopyText = (text: string, key: string, msg: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedShareKey(key);
+    showAssignedToast(msg);
+    window.setTimeout(() => setCopiedShareKey((curr) => (curr === key ? null : curr)), 2500);
+  };
+
+  const handleEndLiveRoom = async (roomId: string) => {
+    await endClassroomSession(roomId);
+    if (onClassroomsChange) onClassroomsChange();
+    showAssignedToast('Live classroom session ended.');
+  };
+
+  const handleDeleteLiveRoom = async (roomId: string) => {
+    await deleteClassroomSession(roomId);
+    if (latestCreatedRoom?.roomId === roomId) setLatestCreatedRoom(null);
+    if (onClassroomsChange) onClassroomsChange();
+    showAssignedToast('Classroom session removed.');
+  };
 
   // Grading Queue state with real registered students
   const [gradingQueue, setGradingQueue] = useState(() => {
@@ -269,16 +449,40 @@ Include:
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       {/* Teacher Welcome Header */}
       <div className="bg-white border border-[#D8DFEA] rounded-3xl p-6 sm:p-8 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="font-sora font-bold text-2xl text-[#0B1D3A]">Dr. Sarah Jenkins</h2>
-            <span className="bg-[#2E9B58]/10 text-[#2E9B58] text-xs font-semibold px-2.5 py-0.5 rounded-full border border-[#2E9B58]/20">
-              Department Chair • CS & Mathematics
-            </span>
+        <div className="flex items-center gap-4">
+          <div className="shrink-0 text-center">
+            {isSafeAvatarUrl(teacherProfile?.avatar) ? (
+              <img
+                src={teacherProfile?.avatar}
+                alt={teacherProfile?.name || 'Educator'}
+                className="w-14 h-14 rounded-2xl object-cover border-2 border-[#2E9B58] shadow-sm"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-2xl bg-[#2E9B58]/10 text-[#2E9B58] flex items-center justify-center font-sora font-extrabold text-xl border border-[#2E9B58]/30">
+                {getInitials(teacherProfile?.name || 'Sarah Jenkins')}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowPhotoModal((v) => !v)}
+              className="mt-1 text-[10px] font-bold text-[#2E9B58] hover:underline cursor-pointer"
+            >
+              Photo / Perms
+            </button>
           </div>
-          <p className="text-xs text-[#5B6A88] mt-1 flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-[#2E9B58]" /> Teacher Portal • 3 Active Classes • 84 Enrolled Students
-          </p>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-sora font-bold text-2xl text-[#0B1D3A]">
+                {teacherProfile?.name || 'Dr. Sarah Jenkins'}
+              </h2>
+              <span className="bg-[#2E9B58]/10 text-[#2E9B58] text-xs font-semibold px-2.5 py-0.5 rounded-full border border-[#2E9B58]/20">
+                {teacherProfile?.gradeLevel || 'Department Chair • CS & Mathematics'}
+              </span>
+            </div>
+            <p className="text-xs text-[#5B6A88] mt-1 flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#2E9B58]" /> Teacher Portal • {localClasses.length} Active Classes • {displayStudents.length} Registered Students
+            </p>
+          </div>
         </div>
 
         {/* Tab Controls */}
@@ -292,6 +496,23 @@ Include:
             }`}
           >
             My Classes
+          </button>
+          <button
+            id="teacher-live-classes-tab-btn"
+            onClick={() => setActiveTab('live-classes')}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              activeTab === 'live-classes'
+                ? 'bg-gradient-to-r from-blue-700 to-indigo-700 text-white shadow-sm ring-1 ring-blue-400'
+                : 'text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200'
+            }`}
+          >
+            <Video className="w-3.5 h-3.5 text-rose-500" />
+            <span>Live 1-on-1 Classes</span>
+            {liveClassrooms.filter((c) => c.status !== 'ended').length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                {liveClassrooms.filter((c) => c.status !== 'ended').length}
+              </span>
+            )}
           </button>
           <button
             onClick={() => setActiveTab('analytics')}
@@ -358,6 +579,29 @@ Include:
           </button>
         </div>
       </div>
+
+      {showPhotoModal && (
+        <div className="bg-white border border-emerald-200 rounded-3xl p-4 shadow-md space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-sora font-bold text-sm text-[#0B1D3A]">
+              Educator Profile Photo &amp; Device Permissions
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowPhotoModal(false)}
+              className="text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <ProfilePhotoAndPermissions
+            name={teacherProfile?.name || 'Educator'}
+            avatarUrl={teacherProfile?.avatar}
+            onAvatarChange={(url) => onUpdateAvatar?.(url)}
+            compact
+          />
+        </div>
+      )}
 
       {/* TAB CONTENT: MY CLASSES */}
       {activeTab === 'classes' && (
@@ -490,44 +734,116 @@ Include:
 
           {/* Roster & Selected Class Details */}
           <div className="bg-white border border-[#D8DFEA] rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#ECF0F6] pb-4 gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#ECF0F6] pb-4 gap-3">
               <div>
-                <span className="text-xs font-mono font-bold text-[#2E9B58]">{selectedClass.code} Class Roster</span>
-                <h3 className="font-sora font-bold text-xl text-[#0B1D3A]">{selectedClass.name}</h3>
+                <span className="text-xs font-mono font-bold text-[#2E9B58]">All Classes Student Records</span>
+                <h3 className="font-sora font-bold text-xl text-[#0B1D3A]">
+                  Registered Students ({filteredStudentRecords.length} / {displayStudents.length})
+                </h3>
               </div>
-              <div className="text-xs text-[#5B6A88]">
-                Recent Topic: <span className="font-semibold text-[#0B1D3A]">{selectedClass.recentTopic}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="Search name, ID, class..."
+                  className="px-3 py-1.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs text-[#0B1D3A]"
+                />
+                <select
+                  value={studentDeptFilter}
+                  onChange={(e) => setStudentDeptFilter(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs font-semibold text-[#0B1D3A]"
+                >
+                  <option value="ALL">All Departments</option>
+                  <option value="Junior Secondary">Junior Secondary</option>
+                  <option value="Science">Science</option>
+                  <option value="Arts & Humanities">Arts &amp; Humanities</option>
+                  <option value="Commercial">Commercial</option>
+                </select>
               </div>
+            </div>
+
+            {/* Class Level Filter Tabs */}
+            <div className="flex flex-wrap gap-1.5">
+              {['ALL', 'JSS1', 'JSS2', 'JSS3', 'SSS1', 'SSS2', 'SSS3', 'JAMB'].map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  onClick={() => setStudentClassFilter(lvl)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                    studentClassFilter === lvl
+                      ? 'bg-[#0B1D3A] text-white border-[#0B1D3A]'
+                      : 'bg-[#F6F8FB] text-[#4C5A75] border-[#D8DFEA] hover:border-[#2E9B58]'
+                  }`}
+                >
+                  {lvl === 'ALL' ? 'All Classes' : lvl}
+                </button>
+              ))}
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-[#0B1D3A]">
                 <thead>
                   <tr className="border-b border-[#D8DFEA] text-[#7A8AA8] uppercase font-mono text-[10px]">
-                    <th className="py-3 px-4">Student Name</th>
-                    <th className="py-3 px-4">Grade Level</th>
+                    <th className="py-3 px-4">Student &amp; Photo</th>
+                    <th className="py-3 px-4">Registration ID</th>
+                    <th className="py-3 px-4">Class / Dept</th>
                     <th className="py-3 px-4">GPA</th>
                     <th className="py-3 px-4">Attendance</th>
                     <th className="py-3 px-4 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#ECF0F6]">
-                  {displayStudents.map((st, idx) => (
-                    <tr key={st.id || idx} className="hover:bg-[#F6F8FB]">
-                      <td className="py-3.5 px-4 font-semibold text-[#0B1D3A] flex items-center gap-2">
-                        <img src={st.avatar} alt={`${st.name} profile avatar`} className="w-6 h-6 rounded-full object-cover border border-slate-300" />
-                        <span>{st.name}</span>
-                      </td>
-                      <td className="py-3.5 px-4 text-[#5B6A88]">{st.gradeLevel || 'Registered Student'}</td>
-                      <td className="py-3.5 px-4 font-mono font-bold text-[#2E9B58]">{st.gpa || 3.85}</td>
-                      <td className="py-3.5 px-4 text-[#5B6A88]">{st.attendance || '96.5%'}</td>
-                      <td className="py-3.5 px-4 text-right">
-                        <span className="bg-[#2E9B58]/10 text-[#2E9B58] font-semibold px-2.5 py-0.5 rounded-full text-[10px]">
-                          Active Scholar ✓
-                        </span>
+                  {filteredStudentRecords.map((st, idx) => {
+                    const dept = st.department || inferDepartmentFromGrade(st.gradeLevel);
+                    const jambFlag = isJambUser(st);
+                    return (
+                      <tr key={st.id || idx} className="hover:bg-[#F6F8FB]">
+                        <td className="py-3.5 px-4 font-semibold text-[#0B1D3A]">
+                          <div className="flex items-center gap-2.5">
+                            {isSafeAvatarUrl(st.avatar) ? (
+                              <img src={st.avatar} alt={st.name} className="w-8 h-8 rounded-full object-cover border border-slate-300 shrink-0" />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-[#0B1D3A] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                {getInitials(st.name)}
+                              </div>
+                            )}
+                            <span className="truncate">{st.name}</span>
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-[11px] font-bold text-blue-700">
+                          {st.studentId || st.id}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-[#0B1D3A]">{st.gradeLevel || 'Registered Student'}</div>
+                          <div className="flex flex-wrap gap-1 mt-0.5">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                              {dept}
+                            </span>
+                            {jambFlag && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">
+                                JAMB
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 font-mono font-bold text-[#2E9B58]">{st.gpa || 3.85}</td>
+                        <td className="py-3.5 px-4 text-[#5B6A88]">{st.attendance || '96.5%'}</td>
+                        <td className="py-3.5 px-4 text-right">
+                          <span className="bg-[#2E9B58]/10 text-[#2E9B58] font-semibold px-2.5 py-0.5 rounded-full text-[10px]">
+                            Active Scholar ✓
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredStudentRecords.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-500 text-xs">
+                        No registered student records match the selected class/department filter.
                       </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
@@ -554,6 +870,386 @@ Include:
                 Open Analytics Summary <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB CONTENT: LIVE 1-ON-1 INTERACTIVE CLASSROOMS (ZOOM / MEET STYLE) */}
+      {activeTab === 'live-classes' && (
+        <div className="space-y-6">
+          <div className="bg-gradient-to-r from-[#0B1D3A] via-[#132C54] to-[#1D4ED8] rounded-3xl p-6 sm:p-8 text-white shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-[11px] font-bold">
+                <Video className="w-3.5 h-3.5 text-amber-300" />
+                <span>Interactive 1-on-1 Video &amp; Whiteboard Studio</span>
+              </div>
+              <h3 className="font-sora font-bold text-xl sm:text-2xl">
+                Launch Live Junior School Classroom
+              </h3>
+              <p className="text-xs text-blue-100/85 max-w-2xl">
+                Create a private Zoom / Google Meet-style room, select junior school students (JSS1–JSS3), and share the link. Invited students see the session live on their notification dashboard.
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <span className="text-[10px] font-mono uppercase text-blue-200 block">Active Sessions</span>
+              <span className="font-sora font-extrabold text-3xl text-amber-300">
+                {liveClassrooms.filter((c) => c.status !== 'ended').length}
+              </span>
+            </div>
+          </div>
+
+          {/* Share Link Callout for Latest Created Session */}
+          {latestCreatedRoom && (
+            <div className="bg-emerald-50 border-2 border-emerald-300 rounded-3xl p-5 space-y-3 shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-mono font-bold uppercase text-emerald-700">
+                    Classroom Link Ready • Code {latestCreatedRoom.code}
+                  </span>
+                  <h4 className="font-sora font-bold text-base text-[#0B1D3A]">{latestCreatedRoom.title}</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onJoinClassroom?.(latestCreatedRoom.roomId, 'teacher')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B1D3A] hover:bg-[#132C54] text-white text-xs font-bold cursor-pointer shadow-md"
+                >
+                  <Video className="w-4 h-4 text-amber-300" />
+                  <span>Start / Join Live Class</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-white border border-emerald-200 rounded-xl p-2.5">
+                <Link2 className="w-4 h-4 text-emerald-600 shrink-0 hidden sm:block" />
+                <code className="text-xs font-mono text-slate-800 break-all flex-1">
+                  {buildClassroomShareUrl(latestCreatedRoom.sharePath)}
+                </code>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        buildClassroomShareUrl(latestCreatedRoom.sharePath),
+                        `latest-${latestCreatedRoom.roomId}`,
+                        'Classroom share link copied!'
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {copiedShareKey === `latest-${latestCreatedRoom.roomId}` ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedShareKey === `latest-${latestCreatedRoom.roomId}` ? 'Copied' : 'Copy Link'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const shareUrl = buildClassroomShareUrl(latestCreatedRoom.sharePath);
+                      const msg = `Hi! Please join our live 1-on-1 iLearnit-365 class:\n*${latestCreatedRoom.title}* (${latestCreatedRoom.subject} - ${latestCreatedRoom.gradeLevel})\nHost: ${latestCreatedRoom.teacherName}\nRoom Code: ${latestCreatedRoom.code}\nJoin link: ${shareUrl}`;
+                      handleCopyText(msg, `wa-${latestCreatedRoom.roomId}`, 'WhatsApp invite message copied!');
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold cursor-pointer border border-slate-200"
+                  >
+                    <span>{copiedShareKey === `wa-${latestCreatedRoom.roomId}` ? 'Copied Msg' : 'Copy WhatsApp Msg'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Create Classroom Form */}
+          <form
+            onSubmit={handleCreateLiveClassroom}
+            className="bg-white border border-[#D8DFEA] rounded-3xl p-6 shadow-sm space-y-5"
+          >
+            <h4 className="font-sora font-bold text-lg text-[#0B1D3A] flex items-center gap-2">
+              <UserPlus className="w-5 h-5 text-blue-600" />
+              Create New 1-on-1 Classroom &amp; Invite Students
+            </h4>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="lg:col-span-2">
+                <label className="block text-xs font-bold text-[#0B1D3A] mb-1">Session Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={liveTitle}
+                  onChange={(e) => setLiveTitle(e.target.value)}
+                  placeholder="e.g., JSS2 Algebraic Expressions 1-on-1 Tutoring"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs text-[#0B1D3A] focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0B1D3A] mb-1">Subject</label>
+                <select
+                  value={liveSubject}
+                  onChange={(e) => setLiveSubject(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs font-semibold text-[#0B1D3A]"
+                >
+                  <option value="Mathematics">Mathematics</option>
+                  <option value="Cultural & Creative Arts (CCA)">Cultural &amp; Creative Arts (CCA)</option>
+                  <option value="Basic Science">Basic Science</option>
+                  <option value="English Studies">English Studies</option>
+                  <option value="Cybersecurity & Computing">Cybersecurity &amp; Computing</option>
+                  <option value="Business Studies">Business Studies</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0B1D3A] mb-1">Target Level</label>
+                <select
+                  value={liveGradeLevel}
+                  onChange={(e) => setLiveGradeLevel(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs font-semibold text-[#0B1D3A]"
+                >
+                  <option value="JSS1">JSS1 (Junior Secondary 1)</option>
+                  <option value="JSS2">JSS2 (Junior Secondary 2)</option>
+                  <option value="JSS3">JSS3 (Junior Secondary 3)</option>
+                  <option value="SSS1">SSS1</option>
+                  <option value="SSS2">SSS2</option>
+                  <option value="SSS3">SSS3</option>
+                  <option value="JAMB">JAMB UTME Track</option>
+                </select>
+              </div>
+            </div>
+
+            {(liveGradeLevel.startsWith('SSS') || liveGradeLevel === 'JAMB') && (
+              <div className="max-w-xs">
+                <label className="block text-xs font-bold text-[#0B1D3A] mb-1">Target Department</label>
+                <select
+                  value={liveDepartment}
+                  onChange={(e) => setLiveDepartment(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs font-semibold text-[#0B1D3A]"
+                >
+                  <option value="all">All Departments</option>
+                  <option value="Science">Science</option>
+                  <option value="Arts & Humanities">Arts &amp; Humanities</option>
+                  <option value="Commercial">Commercial</option>
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-[#0B1D3A] mb-1">Schedule</label>
+                <input
+                  type="text"
+                  value={liveSchedule}
+                  onChange={(e) => setLiveSchedule(e.target.value)}
+                  placeholder="now or e.g. Today 4:00 PM WAT"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs text-[#0B1D3A]"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-bold text-[#0B1D3A] mb-1">Lesson Agenda / Instructions (Optional)</label>
+                <input
+                  type="text"
+                  value={liveNotes}
+                  onChange={(e) => setLiveNotes(e.target.value)}
+                  placeholder="e.g., Bring your workbook; we will solve 5 CBT questions together on the whiteboard."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F8FB] border border-[#D8DFEA] text-xs text-[#0B1D3A]"
+                />
+              </div>
+            </div>
+
+            {/* Junior School Student Selector */}
+            <div className="bg-[#F6F8FB] border border-[#D8DFEA] rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-[#0B1D3A]">
+                    Select Junior School Students to Invite ({selectedInviteIds.length} selected)
+                  </span>
+                  <p className="text-[11px] text-[#5B6A88]">
+                    Selected students immediately receive this session inside their Notification Dashboard.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={liveSearch}
+                    onChange={(e) => setLiveSearch(e.target.value)}
+                    placeholder="Filter JSS students..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white border border-[#D8DFEA] text-xs text-[#0B1D3A]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {filteredJuniorDirectory.map((st) => {
+                  const checked = selectedInviteIds.includes(st.id);
+                  return (
+                    <label
+                      key={st.id}
+                      className={`p-2.5 rounded-xl border flex items-center gap-2.5 cursor-pointer transition text-xs ${
+                        checked
+                          ? 'bg-blue-50 border-blue-400 text-[#0B1D3A]'
+                          : 'bg-white border-[#D8DFEA] text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleInviteeSelection(st.id)}
+                        className="w-4 h-4 accent-blue-600 rounded"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{st.name}</p>
+                        <p className="text-[10px] text-[#5B6A88] truncate">
+                          {st.gradeLevel} {st.email ? `• ${st.email}` : ''}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+
+              {/* Add custom student */}
+              <div className="pt-2 border-t border-[#D8DFEA] flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={customInviteName}
+                  onChange={(e) => setCustomInviteName(e.target.value)}
+                  placeholder="Add custom student name..."
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-white border border-[#D8DFEA] text-xs"
+                />
+                <input
+                  type="email"
+                  value={customInviteEmail}
+                  onChange={(e) => setCustomInviteEmail(e.target.value)}
+                  placeholder="Email (optional)"
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-white border border-[#D8DFEA] text-xs"
+                />
+                <select
+                  value={customInviteGrade}
+                  onChange={(e) => setCustomInviteGrade(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-[#D8DFEA] text-xs font-semibold"
+                >
+                  <option value="JSS1">JSS1</option>
+                  <option value="JSS2">JSS2</option>
+                  <option value="JSS3">JSS3</option>
+                  <option value="SSS1">SSS1</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddCustomInvitee}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B1D3A] text-white text-xs font-bold cursor-pointer"
+                >
+                  + Add
+                </button>
+              </div>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={creatingLiveRoom || !liveTitle.trim()}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-50 text-white font-sora font-bold text-xs shadow-md cursor-pointer transition"
+              >
+                <Video className="w-4 h-4" />
+                <span>{creatingLiveRoom ? 'Creating Classroom...' : 'Create & Send Classroom Invite'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Existing Classrooms List */}
+          <div className="bg-white border border-[#D8DFEA] rounded-3xl p-6 shadow-sm space-y-4">
+            <h4 className="font-sora font-bold text-base text-[#0B1D3A]">
+              Scheduled, Live &amp; Past Classrooms ({liveClassrooms.length})
+            </h4>
+            {liveClassrooms.length === 0 ? (
+              <div className="text-center py-8 text-xs text-[#5B6A88]">
+                No live 1-on-1 classrooms created yet. Use the form above to generate your first shareable classroom link.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {liveClassrooms.map((room) => (
+                  <div
+                    key={room.roomId}
+                    className={`p-4 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+                      room.status === 'ended'
+                        ? 'bg-slate-50 border-slate-200 opacity-75'
+                        : 'bg-[#F6F8FB] border-blue-200'
+                    }`}
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                            room.status === 'live'
+                              ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                              : room.status === 'scheduled'
+                              ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                              : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {room.status}
+                        </span>
+                        <span className="text-xs font-bold text-blue-700">{room.subject} • {room.gradeLevel}</span>
+                        <span className="text-[11px] font-mono text-slate-500">Code: {room.code}</span>
+                      </div>
+                      <h5 className="font-sora font-bold text-sm text-[#0B1D3A]">{room.title}</h5>
+                      <p className="text-[11px] text-[#5B6A88]">
+                        Invited:{' '}
+                        {room.invitedStudents.length > 0
+                          ? room.invitedStudents.map((s) => `${s.name} (${s.gradeLevel})`).join(', ')
+                          : 'Open link'}
+                        {' • '}
+                        <strong className="text-[#0B1D3A]">{room.activeParticipantCount || 0} online now</strong>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            buildClassroomShareUrl(room.sharePath),
+                            room.roomId,
+                            'Invite link copied!'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-[#D8DFEA] text-xs font-semibold cursor-pointer"
+                      >
+                        {copiedShareKey === room.roomId ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedShareKey === room.roomId ? 'Copied' : 'Copy Link'}</span>
+                      </button>
+
+                      {room.status !== 'ended' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onJoinClassroom?.(room.roomId, 'teacher')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shadow-xs"
+                          >
+                            <Video className="w-3.5 h-3.5" /> Join Room
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEndLiveRoom(room.roomId)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-semibold cursor-pointer"
+                            title="End class"
+                          >
+                            <Power className="w-3.5 h-3.5" /> End
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLiveRoom(room.roomId)}
+                        className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-[#D8DFEA] cursor-pointer"
+                        title="Delete room"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -588,10 +1284,12 @@ Include:
           onMarkRead={onMarkAnnouncementRead}
           onMarkAllRead={onMarkAllAnnouncementsRead}
           onDeleteAnnouncement={onDeleteAnnouncement}
-          onAddAnnouncement={onAddAnnouncement}
+          onAddAnnouncement={onAddAnnouncement || (() => {})}
           onNavigateRole={onNavigateRole}
           activeRole="teacher"
           userName="Dr. Sarah Jenkins"
+          liveClassrooms={liveClassrooms}
+          onJoinClassroom={(roomId) => onJoinClassroom?.(roomId, 'teacher')}
         />
       )}
 

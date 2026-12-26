@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Announcement, AnnouncementCategory, AnnouncementPriority, UserRole } from '../types';
+import { Announcement, AnnouncementCategory, AnnouncementPriority, ClassroomSession, UserRole } from '../types';
 import { 
   Megaphone, 
   Sparkles, 
@@ -21,9 +21,12 @@ import {
   GraduationCap,
   Trash2,
   Eye,
-  EyeOff
+  EyeOff,
+  Video,
+  Copy
 } from 'lucide-react';
 import { ConfirmationModal, ConfirmationActionType, ConfirmationItemPreview } from './ConfirmationModal';
+import { buildClassroomShareUrl, isClassroomVisibleToStudent } from '../services/classroomService';
 
 interface StudentAnnouncementsBoardProps {
   announcements: Announcement[];
@@ -35,6 +38,9 @@ interface StudentAnnouncementsBoardProps {
   onNavigateRole?: (role: UserRole) => void;
   activeRole?: UserRole;
   userName?: string;
+  liveClassrooms?: ClassroomSession[];
+  onJoinClassroom?: (roomId: string) => void;
+  studentProfile?: { id?: string; studentId?: string; name?: string; email?: string; gradeLevel?: string };
 }
 
 export const StudentAnnouncementsBoard: React.FC<StudentAnnouncementsBoardProps> = ({
@@ -47,12 +53,32 @@ export const StudentAnnouncementsBoard: React.FC<StudentAnnouncementsBoardProps>
   onNavigateRole,
   activeRole = 'student',
   userName = 'Teacher / Staff',
+  liveClassrooms = [],
+  onJoinClassroom,
+  studentProfile,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedPriority, setSelectedPriority] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [showPostModal, setShowPostModal] = useState(false);
   const [selectedAnnouncementDetail, setSelectedAnnouncementDetail] = useState<Announcement | null>(null);
+  const [copiedRoomId, setCopiedRoomId] = useState<string | null>(null);
+
+  const visibleClassrooms = liveClassrooms.filter((room) => {
+    if (room.status === 'ended') return false;
+    if (activeRole === 'teacher') return true;
+    return isClassroomVisibleToStudent(
+      room,
+      studentProfile || { id: currentUserId, name: userName }
+    );
+  });
+
+  const handleCopyClassroomLink = (room: ClassroomSession) => {
+    const shareUrl = buildClassroomShareUrl(room.sharePath);
+    navigator.clipboard?.writeText(shareUrl).catch(() => {});
+    setCopiedRoomId(room.roomId);
+    window.setTimeout(() => setCopiedRoomId((curr) => (curr === room.roomId ? null : curr)), 2500);
+  };
 
   // Custom Confirmation Modal State
   const [confirmModalConfig, setConfirmModalConfig] = useState<{
@@ -289,6 +315,116 @@ export const StudentAnnouncementsBoard: React.FC<StudentAnnouncementsBoardProps>
           </div>
         </div>
       </div>
+
+      {/* Live 1-on-1 Classroom Invitations */}
+      {visibleClassrooms.length > 0 && (
+        <div className="bg-gradient-to-br from-[#0B1D3A] via-[#132C54] to-[#0F2A56] border border-blue-500/40 rounded-3xl p-5 sm:p-6 shadow-lg space-y-4 text-white">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
+                <Video className="w-5 h-5 text-rose-300" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-sora font-bold text-base sm:text-lg text-white">
+                    Live 1-on-1 Classroom Invitations
+                  </h3>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                    {visibleClassrooms.length} ACTIVE
+                  </span>
+                </div>
+                <p className="text-xs text-blue-100/80">
+                  Join your teacher&apos;s interactive video &amp; whiteboard session directly from here or with the shared link.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {visibleClassrooms.map((room) => (
+              <div
+                key={room.roomId}
+                className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                        room.status === 'live'
+                          ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/40'
+                          : 'bg-amber-500/25 text-amber-200 border border-amber-400/40'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          room.status === 'live' ? 'bg-emerald-300 animate-pulse' : 'bg-amber-300'
+                        }`}
+                      />
+                      {room.status === 'live' ? 'Live Now' : 'Scheduled'}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-blue-500/25 text-blue-100 text-[10px] font-bold">
+                      {room.subject} • {room.gradeLevel}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-300">{room.code}</span>
+                  </div>
+
+                  <h4 className="font-sora font-bold text-sm sm:text-base text-white leading-snug">
+                    {room.title}
+                  </h4>
+                  <p className="text-xs text-blue-100/80">
+                    Host: <strong className="text-white">{room.teacherName}</strong>
+                    {room.scheduledFor && room.scheduledFor !== 'now'
+                      ? ` • ${room.scheduledFor}`
+                      : ' • Ready immediately'}
+                  </p>
+                  {room.notes && (
+                    <p className="text-[11px] text-slate-200/85 line-clamp-2">{room.notes}</p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                  <span className="text-[11px] text-blue-100/80 inline-flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-cyan-300" />
+                    {room.activeParticipantCount || 0} in room • {room.invitedStudents.length} invited
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyClassroomLink(room)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition cursor-pointer"
+                    >
+                      {copiedRoomId === room.roomId ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedRoomId === room.roomId ? 'Copied' : 'Copy Link'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onJoinClassroom) {
+                          onJoinClassroom(room.roomId);
+                        } else {
+                          window.history.pushState({}, '', room.sharePath);
+                          window.dispatchEvent(new PopStateEvent('popstate'));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black shadow-md transition cursor-pointer"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      <span>Join Live Class</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="bg-white dark:bg-slate-800 border border-[#D8DFEA] dark:border-slate-700 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">

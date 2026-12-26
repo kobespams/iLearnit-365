@@ -1,5 +1,10 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { UserRole, StudentDetail, Announcement } from './types';
+import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import { UserRole, StudentDetail, Announcement, ClassroomSession } from './types';
+import {
+  fetchClassrooms,
+  isClassroomVisibleToStudent,
+  subscribeClassroomNotifications,
+} from './services/classroomService';
 import { Header } from './components/Header';
 import { HubNavigationHeader } from './components/HubNavigationHeader';
 import { RoleHub } from './components/RoleHub';
@@ -20,7 +25,12 @@ import {
   clearActiveRegisteredSession,
   getRegisteredUsers,
   userToStudentDetail,
+  updateUserProfile,
 } from './services/authStorage';
+import {
+  isJambUser,
+  syncDeviceHeartbeatToServer,
+} from './services/deviceAndPhotoService';
 import {
   INITIAL_STUDENT_COURSES,
   INITIAL_ASSIGNMENTS,
@@ -66,6 +76,9 @@ const SupportHelpDeskHub = lazy(() =>
 const ModuleResponseViewer = lazy(() =>
   import('./components/ModuleResponseViewer').then((m) => ({ default: m.ModuleResponseViewer }))
 );
+const InteractiveClassroomView = lazy(() =>
+  import('./components/InteractiveClassroomView').then((m) => ({ default: m.InteractiveClassroomView }))
+);
 
 declare global {
   interface Window {
@@ -99,6 +112,9 @@ export default function App() {
   const [initialModuleResponseId, setInitialModuleResponseId] = useState<string | undefined>(undefined);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [userSignedIn, setUserSignedIn] = useState<boolean>(() => Boolean(getActiveRegisteredSession()));
+  const [accountRole, setAccountRole] = useState<'student' | 'teacher' | 'parent'>(
+    () => getActiveRegisteredSession()?.role || 'student'
+  );
   const [teacherOpenCreateClass, setTeacherOpenCreateClass] = useState(false);
   const [jambQuickSample, setJambQuickSample] = useState(false);
   const [userName, setUserName] = useState<string>(() => getActiveRegisteredSession()?.name || 'Guest Learner');
@@ -120,6 +136,9 @@ export default function App() {
     return CURRENT_STUDENT_PROFILE;
   });
   const [announcements, setAnnouncements] = useState<Announcement[]>(INITIAL_ANNOUNCEMENTS);
+  const [liveClassrooms, setLiveClassrooms] = useState<ClassroomSession[]>([]);
+  const [activeClassroomId, setActiveClassroomId] = useState<string | null>(null);
+  const [activeClassroomRole, setActiveClassroomRole] = useState<'teacher' | 'student'>('student');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Active administrative session state (used exclusively when inside verified private enclave)
@@ -130,6 +149,15 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const refreshClassrooms = useCallback(async () => {
+    try {
+      const list = await fetchClassrooms();
+      setLiveClassrooms(list);
+    } catch {
+      // Non-blocking fallback
+    }
+  }, []);
+
   useEffect(() => {
     const syncFromUrl = () => {
       try {
@@ -137,7 +165,17 @@ export default function App() {
         setIsPrivateAdminLogsRoute(privateRoute);
         if (privateRoute) return;
 
+        // Direct shared classroom link: /classroom/:roomId or ?classroom=:roomId
+        const pathMatch = window.location.pathname.match(/^\/classroom\/([a-zA-Z0-9_-]+)/);
         const params = new URLSearchParams(window.location.search);
+        const roomParam = pathMatch?.[1] || params.get('classroom');
+        if (roomParam) {
+          setActiveClassroomId(roomParam);
+          setActiveClassroomRole(params.get('role') === 'teacher' ? 'teacher' : 'student');
+          return;
+        }
+        setActiveClassroomId(null);
+
         const hubParam = params.get('hub') as UserRole | null;
         const modeParam = params.get('mode');
         const moduleParam = params.get('module');
@@ -169,6 +207,20 @@ export default function App() {
     return () => window.removeEventListener('popstate', syncFromUrl);
   }, []);
 
+  // Load classrooms & subscribe to real-time WebSocket classroom invite/update notifications
+  useEffect(() => {
+    if (isPrivateAdminLogsRoute) return;
+    refreshClassrooms();
+    const unsubscribe = subscribeClassroomNotifications((evt) => {
+      refreshClassrooms();
+      if (evt.type === 'classroom:invited' && evt.classroom) {
+        const room = evt.classroom;
+        showToast(`Live Class Invite: "${room.title}" (${room.gradeLevel}) from ${room.teacherName}`);
+      }
+    });
+    return unsubscribe;
+  }, [isPrivateAdminLogsRoute, refreshClassrooms]);
+
   useEffect(() => {
     const initialTheme = getInitialTheme();
     applyTheme(initialTheme);
@@ -176,12 +228,14 @@ export default function App() {
     const activeSession = getActiveRegisteredSession();
     if (activeSession) {
       setUserSignedIn(true);
+      setAccountRole(activeSession.role);
       setUserName(activeSession.name);
       const matched = getRegisteredUsers().find(
         (u) => u.id === activeSession.userId || u.studentId === activeSession.studentId
       );
       if (matched) {
         setActiveStudent(userToStudentDetail(matched));
+        syncDeviceHeartbeatToServer(matched);
       }
     }
   }, []);
@@ -194,10 +248,66 @@ export default function App() {
     return unsub;
   }, [currentRole]);
 
+  const isCurrentUserJamb = userSignedIn && accountRole === 'student' && isJambUser(activeStudent);
   const currentUserId = activeStudent?.id || activeStudent?.studentId || 'st-101';
-  const unreadAnnouncementsCount = announcements.filter(
-    (a) => !a.readBy.includes(currentUserId)
+  const activeClassroomInviteCount = liveClassrooms.filter(
+    (room) =>
+      room.status !== 'ended' &&
+      isClassroomVisibleToStudent(room, {
+        id: activeStudent?.id,
+        studentId: activeStudent?.studentId,
+        name: userSignedIn ? userName : activeStudent?.name,
+        gradeLevel: activeStudent?.gradeLevel,
+        department: activeStudent?.department,
+        isJambCandidate: activeStudent?.isJambCandidate,
+        jambSubjects: activeStudent?.jambSubjects,
+      })
   ).length;
+  const unreadAnnouncementsCount =
+    announcements.filter((a) => !a.readBy.includes(currentUserId)).length +
+    activeClassroomInviteCount;
+
+  const handleUpdateUserAvatar = (newAvatar: string) => {
+    setActiveStudent((prev) => {
+      const updated = { ...prev, avatar: newAvatar };
+      updateUserProfile(prev.id, { avatar: newAvatar });
+      saveActiveRegisteredSession({
+        id: updated.id,
+        studentId: updated.studentId,
+        name: userName,
+        role: accountRole,
+        gradeLevel: updated.gradeLevel,
+        avatar: newAvatar,
+        department: updated.department,
+        isJambCandidate: updated.isJambCandidate,
+        jambSubjects: updated.jambSubjects,
+      });
+      syncDeviceHeartbeatToServer({ ...updated, name: userName, role: accountRole });
+      return updated;
+    });
+    showToast('Profile photo updated across your account.');
+  };
+
+  const handleJoinClassroom = (roomId: string, role?: 'teacher' | 'student') => {
+    const resolvedRole = role || (currentRole === 'teacher' ? 'teacher' : 'student');
+    setActiveClassroomRole(resolvedRole);
+    setActiveClassroomId(roomId);
+    try {
+      window.history.pushState({ classroom: roomId }, '', `/classroom/${encodeURIComponent(roomId)}`);
+    } catch {
+      // Ignored in sandboxed iframes
+    }
+  };
+
+  const handleExitClassroom = () => {
+    setActiveClassroomId(null);
+    refreshClassrooms();
+    try {
+      window.history.pushState({}, '', '/');
+    } catch {
+      // Ignored in sandboxed iframes
+    }
+  };
 
   const handleRoleSelection = (
     role: UserRole,
@@ -282,7 +392,10 @@ export default function App() {
   };
 
   const handleSignInSuccess = (role: UserRole, signedInName?: string, studentDetail?: StudentDetail) => {
+    const resolvedAccountRole: 'student' | 'teacher' | 'parent' =
+      role === 'teacher' || role === 'parent' ? role : 'student';
     setUserSignedIn(true);
+    setAccountRole(resolvedAccountRole);
     setAuthModalOpen(false);
     if (signedInName) {
       setUserName(signedInName);
@@ -293,41 +406,53 @@ export default function App() {
         id: studentDetail.id,
         studentId: studentDetail.studentId,
         name: studentDetail.name,
-        role: role === 'teacher' || role === 'parent' ? role : 'student',
+        role: resolvedAccountRole,
         gradeLevel: studentDetail.gradeLevel,
+        avatar: studentDetail.avatar,
+        department: studentDetail.department,
+        isJambCandidate: studentDetail.isJambCandidate,
+        jambSubjects: studentDetail.jambSubjects,
       });
+      syncDeviceHeartbeatToServer({ ...studentDetail, role: resolvedAccountRole });
     }
-    setCurrentRole(role);
-    showToast(`Signed in successfully as ${role.toUpperCase()}!`);
+    setCurrentRole(resolvedAccountRole);
+    showToast(`Signed in successfully as ${resolvedAccountRole.toUpperCase()}!`);
   };
 
   const handleLoginSuccess = (roleOrDetail?: UserRole | Partial<StudentDetail>, detailArg?: Partial<StudentDetail>) => {
     const resolvedRole: UserRole = typeof roleOrDetail === 'string' ? roleOrDetail : 'student';
+    const resolvedAccountRole: 'student' | 'teacher' | 'parent' =
+      resolvedRole === 'teacher' || resolvedRole === 'parent' ? resolvedRole : 'student';
     const detail: Partial<StudentDetail> | undefined =
       typeof roleOrDetail === 'string' ? detailArg : roleOrDetail;
 
     setUserSignedIn(true);
+    setAccountRole(resolvedAccountRole);
     if (detail?.name) {
       setUserName(detail.name);
-      setActiveStudent((prev) => ({
-        ...prev,
-        ...detail,
-      }));
+      const merged: StudentDetail = { ...activeStudent, ...detail };
+      setActiveStudent(merged);
       saveActiveRegisteredSession({
-        id: detail.id,
-        studentId: detail.studentId,
-        name: detail.name,
-        role: resolvedRole === 'teacher' || resolvedRole === 'parent' ? resolvedRole : 'student',
-        gradeLevel: detail.gradeLevel,
+        id: merged.id,
+        studentId: merged.studentId,
+        name: merged.name,
+        role: resolvedAccountRole,
+        gradeLevel: merged.gradeLevel,
+        avatar: merged.avatar,
+        department: merged.department,
+        isJambCandidate: merged.isJambCandidate,
+        jambSubjects: merged.jambSubjects,
       });
+      syncDeviceHeartbeatToServer({ ...merged, role: resolvedAccountRole });
     }
-    setCurrentRole(resolvedRole);
+    setCurrentRole(resolvedAccountRole);
     showToast(`Welcome back, ${detail?.name || userName}! Offline mode is now unlocked.`);
   };
 
   const handleSignOut = () => {
     clearActiveRegisteredSession();
     setUserSignedIn(false);
+    setAccountRole('student');
     revoke3FAClearance();
     setActive3FASession(null);
     setCurrentRole('hub');
@@ -379,6 +504,31 @@ export default function App() {
     );
   }
 
+  // Dedicated full-screen Live 1-on-1 Interactive Classroom (/classroom/:roomId)
+  // Directly accessible by both teachers and invited students via shared link
+  if (activeClassroomId) {
+    return (
+      <div className="min-h-screen bg-[#071120] text-slate-100 font-sans">
+        <Suspense fallback={<PortalLoadingFallback />}>
+          <InteractiveClassroomView
+            roomId={activeClassroomId}
+            defaultUser={{
+              id: userSignedIn ? currentUserId : undefined,
+              name: userSignedIn ? userName : '',
+              role: activeClassroomRole,
+              gradeLevel: activeStudent?.gradeLevel || 'JSS2',
+            }}
+            onExit={handleExitClassroom}
+            onRoomEnded={() => {
+              refreshClassrooms();
+              showToast('Classroom session has ended.');
+            }}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#071120] text-slate-900 dark:text-slate-100 flex flex-col font-sans selection:bg-blue-500 selection:text-white transition-colors duration-200">
       <a
@@ -397,6 +547,9 @@ export default function App() {
         onSelectRole={(r) => handleRoleSelection(r)}
         userSignedIn={userSignedIn}
         userName={userName}
+        userRole={accountRole}
+        userAvatar={activeStudent?.avatar}
+        isJambCandidate={isCurrentUserJamb}
         onOpenAuthModal={() => setAuthModalOpen(true)}
         onSignOut={handleSignOut}
         unreadAnnouncementsCount={unreadAnnouncementsCount}
@@ -404,19 +557,24 @@ export default function App() {
           if (!canAccessPortal) {
             setAuthModalOpen(true);
           } else {
-            handleRoleSelection('student');
+            handleRoleSelection(accountRole);
           }
         }}
       />
 
-      {/* Unified Page-to-Page Navigation Header */}
-      <HubNavigationHeader
-        currentRole={currentRole}
-        onNavigateRole={(r) => handleRoleSelection(r)}
-        onOpenSeparatePage={handleOpenSeparatePage}
-        onOpenModuleResponses={handleOpenModuleResponses}
-        isStandaloneMode={isStandaloneMode}
-      />
+      {/* Secondary Page-to-Page Navigation Bar (Inner workspace pages only) */}
+      {currentRole !== 'hub' && currentRole !== 'login' && currentRole !== 'register' && (
+        <HubNavigationHeader
+          currentRole={currentRole}
+          onNavigateRole={(r) => handleRoleSelection(r)}
+          onOpenSeparatePage={handleOpenSeparatePage}
+          onOpenModuleResponses={handleOpenModuleResponses}
+          isStandaloneMode={isStandaloneMode}
+          userSignedIn={userSignedIn}
+          userRole={accountRole}
+          isJambCandidate={isCurrentUserJamb}
+        />
+      )}
 
       {/* Quick Command Palette / Page Navigator Drawer */}
       <SwiftPageNavigator
@@ -443,7 +601,14 @@ export default function App() {
           />
         )}
 
-        {currentRole === 'hub' && <RoleHub onSelectRole={handleRoleSelection} />}
+        {currentRole === 'hub' && (
+          <RoleHub
+            onSelectRole={handleRoleSelection}
+            userSignedIn={userSignedIn}
+            userRole={accountRole}
+            isJambCandidate={isCurrentUserJamb}
+          />
+        )}
 
         <Suspense fallback={<PortalLoadingFallback />}>
           {/* Dedicated Open No-Sign-Up 60-Second Lesson & JAMB Preview Page */}
@@ -470,11 +635,34 @@ export default function App() {
           ) : canAccessPortal ? (
             <>
               {currentRole === 'jamb_driller' && (
-                <JAMBTestDriller
-                  studentName={userName}
-                  initialQuickSample={jambQuickSample}
-                  onBack={() => handleRoleSelection('hub')}
-                />
+                isCurrentUserJamb ? (
+                  <JAMBTestDriller
+                    studentName={userName}
+                    initialQuickSample={jambQuickSample}
+                    onBack={() => handleRoleSelection('student')}
+                  />
+                ) : (
+                  <div className="max-w-xl mx-auto px-4 py-16">
+                    <div className="bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700/60 rounded-3xl p-8 text-center space-y-4 shadow-lg">
+                      <div className="w-14 h-14 rounded-2xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 mx-auto flex items-center justify-center text-2xl font-bold">
+                        🔒
+                      </div>
+                      <h2 className="font-sora font-extrabold text-xl text-[#0B1D3A] dark:text-white">
+                        JAMB Test Driller Is Restricted
+                      </h2>
+                      <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                        JAMB Test Driller is exclusively available to registered <strong>JAMB candidates</strong>. Your active account ({activeStudent?.gradeLevel || accountRole}) has full access to its own class dashboard and subjects.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleRoleSelection(accountRole)}
+                        className="px-6 py-3 rounded-2xl bg-[#0B1D3A] dark:bg-blue-600 text-white font-sora font-bold text-xs cursor-pointer"
+                      >
+                        Return to My {accountRole.charAt(0).toUpperCase() + accountRole.slice(1)} Dashboard
+                      </button>
+                    </div>
+                  </div>
+                )
               )}
 
               {currentRole === 'jss2_math' && (
@@ -524,21 +712,21 @@ export default function App() {
                 <CBTExamInterface
                   currentUser={{
                     name: userName,
-                    studentId: activeStudent?.id,
+                    studentId: activeStudent?.studentId || activeStudent?.id,
                     classGrade: activeStudent?.gradeLevel,
-                    role: currentRole,
+                    role: accountRole,
                   }}
-                  onClose={() => handleRoleSelection('student')}
+                  onClose={() => handleRoleSelection(accountRole)}
                 />
               )}
 
               {currentRole === 'cyber_security' && (
                 <CyberSecurityExplorer
-                  onBack={() => handleRoleSelection('student')}
+                  onBack={() => handleRoleSelection(accountRole)}
                   currentUser={{
                     name: userName,
-                    role: currentRole,
-                    studentId: activeStudent?.id,
+                    role: accountRole,
+                    studentId: activeStudent?.studentId || activeStudent?.id,
                     classGrade: activeStudent?.gradeLevel,
                   }}
                 />
@@ -548,45 +736,121 @@ export default function App() {
                 <JSSAllSubjectsExplorer
                   onAssignToClass={(subjectTitle, level) => {
                     showToast(`Assigned "${subjectTitle}" (${level}) to JSS classroom roster!`);
-                    handleRoleSelection('teacher');
+                    handleRoleSelection(accountRole);
                   }}
                 />
               )}
 
               {currentRole === 'student' && (
-                <StudentPortal
-                  student={activeStudent}
-                  courses={INITIAL_STUDENT_COURSES}
-                  assignments={INITIAL_ASSIGNMENTS}
-                  quizQuestions={SAMPLE_QUIZ_QUESTIONS}
-                  announcements={announcements}
-                  onMarkAnnouncementRead={handleMarkAnnouncementRead}
-                  onMarkAllAnnouncementsRead={handleMarkAllAnnouncementsRead}
-                  onDeleteAnnouncement={handleDeleteAnnouncement}
-                  onAddAnnouncement={handleAddAnnouncement}
-                  onNavigateRole={(r) => handleRoleSelection(r)}
-                />
+                accountRole === 'student' ? (
+                  <StudentPortal
+                    student={activeStudent}
+                    courses={INITIAL_STUDENT_COURSES}
+                    assignments={INITIAL_ASSIGNMENTS}
+                    quizQuestions={SAMPLE_QUIZ_QUESTIONS}
+                    announcements={announcements}
+                    onMarkAnnouncementRead={handleMarkAnnouncementRead}
+                    onMarkAllAnnouncementsRead={handleMarkAllAnnouncementsRead}
+                    onDeleteAnnouncement={handleDeleteAnnouncement}
+                    onAddAnnouncement={handleAddAnnouncement}
+                    onNavigateRole={(r) => handleRoleSelection(r)}
+                    liveClassrooms={liveClassrooms}
+                    onJoinClassroom={handleJoinClassroom}
+                    onUpdateAvatar={handleUpdateUserAvatar}
+                  />
+                ) : (
+                  <div className="max-w-xl mx-auto px-4 py-16">
+                    <div className="bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 rounded-3xl p-8 text-center space-y-4 shadow-lg">
+                      <h2 className="font-sora font-extrabold text-xl text-[#0B1D3A] dark:text-white">
+                        Role Access Restricted
+                      </h2>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        You are signed in as a <strong>{accountRole}</strong>. Only registered student accounts can open the Student Dashboard.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleRoleSelection(accountRole)}
+                        className="px-6 py-3 rounded-2xl bg-[#0B1D3A] dark:bg-blue-600 text-white font-sora font-bold text-xs cursor-pointer"
+                      >
+                        Go to My {accountRole.charAt(0).toUpperCase() + accountRole.slice(1)} Portal
+                      </button>
+                    </div>
+                  </div>
+                )
               )}
 
               {currentRole === 'teacher' && (
-                <TeacherPortal
-                  classes={INITIAL_CLASSES}
-                  students={SAMPLE_STUDENTS}
-                  announcements={announcements}
-                  onAddAnnouncement={handleAddAnnouncement}
-                  onMarkAnnouncementRead={handleMarkAnnouncementRead}
-                  onMarkAllAnnouncementsRead={handleMarkAllAnnouncementsRead}
-                  onDeleteAnnouncement={handleDeleteAnnouncement}
-                  onNavigateRole={(r) => handleRoleSelection(r)}
-                  initialOpenCreateClass={teacherOpenCreateClass}
-                />
+                accountRole === 'teacher' ? (
+                  <TeacherPortal
+                    classes={INITIAL_CLASSES}
+                    students={SAMPLE_STUDENTS}
+                    announcements={announcements}
+                    onAddAnnouncement={handleAddAnnouncement}
+                    onMarkAnnouncementRead={handleMarkAnnouncementRead}
+                    onMarkAllAnnouncementsRead={handleMarkAllAnnouncementsRead}
+                    onDeleteAnnouncement={handleDeleteAnnouncement}
+                    onNavigateRole={(r) => handleRoleSelection(r)}
+                    initialOpenCreateClass={teacherOpenCreateClass}
+                    liveClassrooms={liveClassrooms}
+                    onJoinClassroom={handleJoinClassroom}
+                    onClassroomsChange={refreshClassrooms}
+                    teacherProfile={{
+                      id: activeStudent?.id,
+                      name: userName,
+                      avatar: activeStudent?.avatar,
+                      gradeLevel: activeStudent?.gradeLevel,
+                    }}
+                    onUpdateAvatar={handleUpdateUserAvatar}
+                  />
+                ) : (
+                  <div className="max-w-xl mx-auto px-4 py-16">
+                    <div className="bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 rounded-3xl p-8 text-center space-y-4 shadow-lg">
+                      <h2 className="font-sora font-extrabold text-xl text-[#0B1D3A] dark:text-white">
+                        Educators Only
+                      </h2>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        You are signed in as a <strong>{accountRole}</strong>. The Teacher Portal is restricted to registered educators.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleRoleSelection(accountRole)}
+                        className="px-6 py-3 rounded-2xl bg-[#0B1D3A] dark:bg-blue-600 text-white font-sora font-bold text-xs cursor-pointer"
+                      >
+                        Go to My {accountRole.charAt(0).toUpperCase() + accountRole.slice(1)} Portal
+                      </button>
+                    </div>
+                  </div>
+                )
               )}
 
               {currentRole === 'parent' && (
-                <ParentPortal
-                  child={activeStudent}
-                  notes={INITIAL_TEACHER_NOTES}
-                />
+                accountRole === 'parent' ? (
+                  <ParentPortal
+                    child={activeStudent}
+                    notes={INITIAL_TEACHER_NOTES}
+                    parentAvatar={activeStudent?.avatar}
+                    parentName={userName}
+                    onUpdateAvatar={handleUpdateUserAvatar}
+                  />
+                ) : (
+                  <div className="max-w-xl mx-auto px-4 py-16">
+                    <div className="bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 rounded-3xl p-8 text-center space-y-4 shadow-lg">
+                      <h2 className="font-sora font-extrabold text-xl text-[#0B1D3A] dark:text-white">
+                        Parents &amp; Guardians Only
+                      </h2>
+                      <p className="text-sm text-slate-600 dark:text-slate-300">
+                        You are signed in as a <strong>{accountRole}</strong>. The Parent Portal is restricted to registered parents and guardians.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleRoleSelection(accountRole)}
+                        className="px-6 py-3 rounded-2xl bg-[#0B1D3A] dark:bg-blue-600 text-white font-sora font-bold text-xs cursor-pointer"
+                      >
+                        Go to My {accountRole.charAt(0).toUpperCase() + accountRole.slice(1)} Portal
+                      </button>
+                    </div>
+                  </div>
+                )
               )}
             </>
           ) : null}

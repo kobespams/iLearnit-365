@@ -52,6 +52,14 @@ import {
   dispatchRegistrationNotifications,
   RegistrationDispatchReceipt,
 } from '../services/emailAndActivityService';
+import { DevicePermissionsState, StudentDepartment } from '../types';
+import { ProfilePhotoAndPermissions } from './ProfilePhotoAndPermissions';
+import {
+  getDefaultJambSubjectsForDepartment,
+  getDepartmentSubjects,
+  getJssSubjectsForLevel,
+  isSafeAvatarUrl,
+} from '../services/deviceAndPhotoService';
 
 interface RegistrationPageProps {
   onRegistrationComplete: (role: UserRole, student: StudentDetail) => void;
@@ -83,20 +91,27 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
   const [phone, setPhone] = useState('');
   const [agreeTerms, setAgreeTerms] = useState(true);
 
+  // Real Profile Photo & Device Permissions
+  const [profilePhoto, setProfilePhoto] = useState<string>('');
+  const [devicePermissions, setDevicePermissions] = useState<DevicePermissionsState | undefined>(undefined);
+
   // Student-specific Fields
-  const [gradeLevel, setGradeLevel] = useState('JSS 3 (Junior Sec 3)');
+  const [gradeLevel, setGradeLevel] = useState('JSS 2 (Junior Sec 2)');
+  const [department, setDepartment] = useState<StudentDepartment>('Junior Secondary');
+  const [isJambCandidate, setIsJambCandidate] = useState(false);
+  const [jambSubjects, setJambSubjects] = useState<string[]>([
+    'Use of English',
+    'Mathematics',
+    'Physics',
+    'Chemistry',
+  ]);
   const [ageBracket, setAgeBracket] = useState<'under_13' | '13_to_17' | 'adult'>('13_to_17');
   const [parentName, setParentName] = useState('');
   const [parentPhone, setParentPhone] = useState('');
   const [parentConsentEmail, setParentConsentEmail] = useState('');
   const [parentalConsentChecked, setParentalConsentChecked] = useState(false);
-  const [studyGoal, setStudyGoal] = useState('Master Primary, Secondary & JAMB UTME Subjects');
-  const [selectedSubjects, setSelectedSubjects] = useState<string[]>([
-    'Mathematics',
-    'Basic Science & Technology',
-    'English Studies & Reading',
-    'Computer Studies & IT'
-  ]);
+  const [studyGoal, setStudyGoal] = useState('Master Junior Secondary & Examination Foundations');
+  const [selectedSubjects, setSelectedSubjects] = useState<string[]>(getJssSubjectsForLevel('JSS2').slice(0, 5));
 
   // Teacher-specific Fields
   const [staffId, setStaffId] = useState('');
@@ -164,12 +179,59 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
   };
 
   const toggleSubject = (subject: string) => {
+    if (isJambCandidate) {
+      if (subject === 'Use of English') return; // Compulsory UTME subject
+      if (jambSubjects.includes(subject)) {
+        setJambSubjects(jambSubjects.filter((s) => s !== subject));
+      } else if (jambSubjects.length < 4) {
+        setJambSubjects([...jambSubjects, subject]);
+      }
+      return;
+    }
     if (selectedSubjects.includes(subject)) {
       if (selectedSubjects.length > 1) {
         setSelectedSubjects(selectedSubjects.filter(s => s !== subject));
       }
     } else {
       setSelectedSubjects([...selectedSubjects, subject]);
+    }
+  };
+
+  const handleGradeLevelChange = (nextGrade: string) => {
+    setGradeLevel(nextGrade);
+    const upper = nextGrade.toUpperCase();
+    if (upper.includes('JAMB')) {
+      setIsJambCandidate(true);
+      const nextDept: StudentDepartment =
+        department === 'Arts & Humanities' || department === 'Commercial' ? department : 'Science';
+      setDepartment(nextDept);
+      setJambSubjects(getDefaultJambSubjectsForDepartment(nextDept));
+      setAgeBracket('adult');
+      setStudyGoal('Achieve 300+ in JAMB UTME & Master Test Driller');
+    } else if (upper.includes('SSS')) {
+      setIsJambCandidate(false);
+      const nextDept: StudentDepartment =
+        department === 'Arts & Humanities' || department === 'Commercial' ? department : 'Science';
+      setDepartment(nextDept);
+      setSelectedSubjects(getDepartmentSubjects(nextDept).slice(0, 5));
+      setStudyGoal(`Excel in ${nextDept} Department Subjects & WAEC/NECO`);
+    } else if (upper.includes('JSS')) {
+      setIsJambCandidate(false);
+      setDepartment('Junior Secondary');
+      setSelectedSubjects(getJssSubjectsForLevel(nextGrade).slice(0, 5));
+      setStudyGoal('Master Junior Secondary Subjects & Live Classes');
+    } else {
+      setIsJambCandidate(false);
+      setDepartment('General');
+    }
+  };
+
+  const handleDepartmentChange = (nextDept: 'Science' | 'Arts & Humanities' | 'Commercial') => {
+    setDepartment(nextDept);
+    if (isJambCandidate) {
+      setJambSubjects(getDefaultJambSubjectsForDepartment(nextDept));
+    } else {
+      setSelectedSubjects(getDepartmentSubjects(nextDept).slice(0, 5));
     }
   };
 
@@ -247,11 +309,24 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
         linkedChildName: selectedRole === 'parent' ? childName.trim() : undefined,
         linkedChildPin: selectedRole === 'parent' ? childPin.trim() : undefined,
         studyGoal: selectedRole === 'student' ? studyGoal : undefined,
-        selectedSubjects: selectedRole === 'student' ? selectedSubjects : undefined,
+        selectedSubjects:
+          selectedRole === 'student'
+            ? isJambCandidate
+              ? jambSubjects
+              : selectedSubjects
+            : undefined,
         providedPin: activePin,
         ageBracket: selectedRole === 'student' ? ageBracket : 'adult',
         parentalConsentVerified: selectedRole === 'student' && ageBracket !== 'adult' ? parentalConsentChecked : true,
         parentalConsentEmail: selectedRole === 'student' && ageBracket !== 'adult' ? parentConsentEmail : undefined,
+        avatar: profilePhoto || undefined,
+        department:
+          selectedRole === 'student'
+            ? department
+            : 'General',
+        isJambCandidate: selectedRole === 'student' ? isJambCandidate : false,
+        jambSubjects: selectedRole === 'student' && isJambCandidate ? jambSubjects : undefined,
+        devicePermissions,
       });
 
       saveActiveRegisteredSession(user);
@@ -451,21 +526,24 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
             <div className="bg-slate-950/90 border border-slate-800 rounded-2xl p-4 sm:p-6 text-left space-y-4 relative">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-lg overflow-hidden border border-cyan-400/40 bg-white p-0.5 shrink-0">
+                  <div className="w-12 h-12 rounded-xl overflow-hidden border-2 border-emerald-400/60 bg-white p-0.5 shrink-0">
                     <img
-                      src="/ilearnit-santa-emblem.jpg"
-                      alt="iLearnit-365 emblem"
+                      src={isSafeAvatarUrl(registeredUserResult.avatar) ? registeredUserResult.avatar : '/ilearnit-santa-emblem.jpg'}
+                      alt={registeredUserResult.name}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain rounded-md"
+                      className="w-full h-full object-cover rounded-lg"
                     />
                   </div>
                   <div>
-                    <div className="font-sora font-bold text-sm text-white">iLearnit-365 Digital Pass</div>
-                    <div className="text-[11px] font-mono text-slate-400">{registeredUserResult.schoolName}</div>
+                    <div className="font-sora font-bold text-sm text-white">{registeredUserResult.name} — iLearnit-365 Pass</div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      {registeredUserResult.schoolName}
+                      {registeredUserResult.department ? ` · ${registeredUserResult.department}` : ''}
+                    </div>
                   </div>
                 </div>
                 <span className="text-[10px] font-mono font-bold text-amber-300 uppercase px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/30">
-                  {registeredUserResult.role}
+                  {registeredUserResult.isJambCandidate ? 'JAMB Candidate' : registeredUserResult.role}
                 </span>
               </div>
 
@@ -790,6 +868,17 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
                 )}
 
                 <form onSubmit={handleFormSubmit} className="space-y-5">
+                  {/* REAL PROFILE PHOTO & DEVICE PERMISSIONS */}
+                  <ProfilePhotoAndPermissions
+                    name={fullName || selectedRole}
+                    avatarUrl={profilePhoto}
+                    onAvatarChange={setProfilePhoto}
+                    permissions={devicePermissions}
+                    onPermissionsChange={setDevicePermissions}
+                    compact
+                    darkSurface
+                  />
+
                   {/* FULL NAME & EMAIL */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
@@ -916,18 +1005,17 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
                           <label className="block text-xs font-mono text-slate-300 mb-1.5">Class / Grade Level</label>
                           <select
                             value={gradeLevel}
-                            onChange={(e) => setGradeLevel(e.target.value)}
+                            onChange={(e) => handleGradeLevelChange(e.target.value)}
                             className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-cyan-400"
                           >
-                            <option value="Primary 4 (Basic 4)">Primary 4 (Basic 4)</option>
-                            <option value="Primary 5 (Basic 5)">Primary 5 (Basic 5)</option>
-                            <option value="Primary 6 (Basic 6)">Primary 6 (Basic 6)</option>
                             <option value="JSS 1 (Junior Sec 1)">JSS 1 (Junior Sec 1)</option>
                             <option value="JSS 2 (Junior Sec 2)">JSS 2 (Junior Sec 2)</option>
                             <option value="JSS 3 (Junior Sec 3)">JSS 3 (Junior Sec 3)</option>
                             <option value="SSS 1 (Senior Sec 1)">SSS 1 (Senior Sec 1)</option>
                             <option value="SSS 2 (Senior Sec 2)">SSS 2 (Senior Sec 2)</option>
-                            <option value="SSS 3 (Senior Sec 3) / JAMB Candidate">SSS 3 (Senior Sec 3) / JAMB Candidate</option>
+                            <option value="SSS 3 (Senior Sec 3)">SSS 3 (Senior Sec 3)</option>
+                            <option value="JAMB Candidate (UTME Track)">JAMB Candidate (UTME Track — Unlocks Test Driller)</option>
+                            <option value="Primary 6 (Basic 6)">Primary 6 (Basic 6)</option>
                           </select>
                         </div>
 
@@ -992,33 +1080,67 @@ export const RegistrationPage: React.FC<RegistrationPageProps> = ({
                         </div>
                       )}
 
+                      {/* Department Selector for SSS 1–3 & JAMB Candidates */}
+                      {(gradeLevel.toUpperCase().includes('SSS') || isJambCandidate) && (
+                        <div className="bg-blue-950/35 border border-blue-500/35 rounded-2xl p-4 space-y-2.5">
+                          <label className="block text-xs font-sora font-bold text-cyan-200">
+                            {isJambCandidate ? 'JAMB Registered Department & 4 UTME Subjects' : 'Senior Secondary Department'}
+                          </label>
+                          <div className="grid grid-cols-3 gap-2">
+                            {(['Science', 'Arts & Humanities', 'Commercial'] as const).map((deptOption) => (
+                              <button
+                                key={deptOption}
+                                type="button"
+                                onClick={() => handleDepartmentChange(deptOption)}
+                                className={`py-2 px-2.5 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                                  department === deptOption
+                                    ? 'bg-cyan-600 border-cyan-400 text-white shadow'
+                                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-cyan-500/50'
+                                }`}
+                              >
+                                {deptOption}
+                              </button>
+                            ))}
+                          </div>
+                          {isJambCandidate && (
+                            <p className="text-[11px] text-emerald-300">
+                              JAMB Test Driller (2000–2025) will be unlocked exclusively on your candidate dashboard. Select Use of English + 3 subjects ({jambSubjects.length}/4 selected).
+                            </p>
+                          )}
+                        </div>
+                      )}
+
                       <div>
                         <label className="block text-xs font-mono text-slate-400 mb-2">
-                          Select Focus Curricula:
+                          {isJambCandidate
+                            ? `Registered JAMB UTME Subjects (${jambSubjects.length}/4):`
+                            : gradeLevel.toUpperCase().includes('SSS')
+                              ? `${department} Department Subjects:`
+                              : 'Junior Secondary Subjects:'}
                         </label>
                         <div className="flex flex-wrap gap-2">
-                          {[
-                            'Mathematics',
-                            'Calculus',
-                            'Basic Science & Technology',
-                            'English Studies & Reading',
-                            'Computer Studies & IT',
-                            'Cybersecurity Basics',
-                            'CCA & Cultural Arts'
-                          ].map((subj) => (
-                            <button
-                              type="button"
-                              key={subj}
-                              onClick={() => toggleSubject(subj)}
-                              className={`text-[11px] font-mono px-3 py-1.5 rounded-xl border transition cursor-pointer ${
-                                selectedSubjects.includes(subj)
-                                  ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold'
-                                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              {selectedSubjects.includes(subj) ? '✓ ' : '+ '} {subj}
-                            </button>
-                          ))}
+                          {(isJambCandidate || gradeLevel.toUpperCase().includes('SSS')
+                            ? getDepartmentSubjects(department)
+                            : getJssSubjectsForLevel(gradeLevel)
+                          ).map((subj) => {
+                            const active = isJambCandidate
+                              ? jambSubjects.includes(subj)
+                              : selectedSubjects.includes(subj);
+                            return (
+                              <button
+                                type="button"
+                                key={subj}
+                                onClick={() => toggleSubject(subj)}
+                                className={`text-[11px] font-mono px-3 py-1.5 rounded-xl border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold'
+                                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {active ? '✓ ' : '+ '} {subj}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>

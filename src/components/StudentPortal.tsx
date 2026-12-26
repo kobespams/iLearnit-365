@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { Course, Assignment, StudentDetail, QuizQuestion, Announcement, UserRole } from '../types';
+import { Course, Assignment, StudentDetail, QuizQuestion, Announcement, ClassroomSession, UserRole } from '../types';
 import { generateContent } from '../services/api';
 import { 
   GraduationCap, BookOpen, Clock, Award, CheckCircle2, Send, Sparkles, 
   AlertCircle, HelpCircle, RefreshCw, ChevronRight, Calculator, Calendar, 
   Timer, Filter, ShieldCheck, Megaphone, Bell, Trash2, FileText, Download, 
-  Code, Eye, Check, ArrowRight, Layers, Compass, Star, ChevronDown
+  Code, Eye, Check, ArrowRight, Layers, Compass, Star, ChevronDown, Video
 } from 'lucide-react';
+import { isClassroomVisibleToStudent } from '../services/classroomService';
 import { JSSAllSubjectsExplorer } from './JSSAllSubjectsExplorer';
 import { WeeklyStudyScheduler } from './WeeklyStudyScheduler';
 import { PomodoroTimer } from './PomodoroTimer';
@@ -23,6 +24,19 @@ import { EDUCATIONAL_DOCUMENTS } from '../data/educationalDocuments';
 import { AITransparencyPanel } from './AITransparencyPanel';
 import { saveAIOutputRecord } from '../services/aiTransparencyService';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ProfilePhotoAndPermissions } from './ProfilePhotoAndPermissions';
+import {
+  extractCanonicalClassLevel,
+  getDefaultJambSubjectsForDepartment,
+  getDepartmentSubjects,
+  getInitials,
+  getJssSubjectsForLevel,
+  inferDepartmentFromGrade,
+  isJambUser,
+  isJssClassLevel,
+  isSafeAvatarUrl,
+  isSssClassLevel,
+} from '../services/deviceAndPhotoService';
 
 interface StudentPortalProps {
   student: StudentDetail;
@@ -35,6 +49,9 @@ interface StudentPortalProps {
   onDeleteAnnouncement?: (id: string) => void;
   onAddAnnouncement?: (newAnn: Omit<Announcement, 'id' | 'createdAt' | 'readBy'>) => void;
   onNavigateRole?: (role: UserRole) => void;
+  liveClassrooms?: ClassroomSession[];
+  onJoinClassroom?: (roomId: string, role?: 'teacher' | 'student') => void;
+  onUpdateAvatar?: (avatarDataUrl: string) => void;
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({
@@ -48,8 +65,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   onDeleteAnnouncement,
   onAddAnnouncement = () => {},
   onNavigateRole,
+  liveClassrooms = [],
+  onJoinClassroom,
+  onUpdateAvatar,
 }) => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'announcements' | 'courses' | 'jss-math' | 'cyber-security' | 'study-scheduler' | 'pomodoro' | 'quiz' | 'ai-tutor'>('dashboard');
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('all');
   const [selectedResourceType, setSelectedResourceType] = useState<'all' | 'curriculum' | 'assignments' | 'quizzes' | 'notes'>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'list' | 'plaintext'>('grid');
@@ -87,9 +108,43 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   // Pending assignment completion state
   const [localAssignments, setLocalAssignments] = useState<Assignment[]>(assignments);
 
-  const unreadAnnouncementsCount = announcements.filter(
-    (a) => !a.readBy.includes(student.id || student.studentId || 'st-101')
-  ).length;
+  const canonicalLevel = extractCanonicalClassLevel(student.gradeLevel);
+  const isJamb = isJambUser(student);
+  const isJss = !isJamb && isJssClassLevel(student.gradeLevel);
+  const isSss = !isJamb && isSssClassLevel(student.gradeLevel);
+  const studentDept = student.department || inferDepartmentFromGrade(student.gradeLevel);
+  const activeJambSubjects =
+    student.jambSubjects && student.jambSubjects.length > 0
+      ? student.jambSubjects
+      : getDefaultJambSubjectsForDepartment(studentDept);
+  const trackSubjects = isJamb
+    ? activeJambSubjects
+    : isSss
+      ? getDepartmentSubjects(studentDept)
+      : getJssSubjectsForLevel(student.gradeLevel);
+
+  const visibleLiveInvites = useMemo(
+    () =>
+      liveClassrooms.filter(
+        (room) =>
+          room.status !== 'ended' &&
+          isClassroomVisibleToStudent(room, {
+            id: student.id,
+            studentId: student.studentId,
+            name: student.name,
+            gradeLevel: student.gradeLevel,
+            department: studentDept,
+            isJambCandidate: isJamb,
+            jambSubjects: activeJambSubjects,
+          })
+      ),
+    [liveClassrooms, student.id, student.studentId, student.name, student.gradeLevel, studentDept, isJamb, activeJambSubjects]
+  );
+
+  const unreadAnnouncementsCount =
+    announcements.filter(
+      (a) => !a.readBy.includes(student.id || student.studentId || 'st-101')
+    ).length + visibleLiveInvites.length;
 
   // Curriculum areas of learning according to student's academic level
   const studentCurriculum = useMemo(() => {
@@ -319,53 +374,102 @@ Keep the response clear, encouraging, direct, and under 4 concise sentences.`;
       {/* Student Welcome Header */}
       <div className="bg-white border border-[#D8DFEA] rounded-3xl p-6 sm:p-8 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="flex items-center gap-4">
-          <img
-            src={student.avatar}
-            alt={student.name}
-            className="w-16 h-16 rounded-2xl object-cover border-2 border-[#2F6FE0] shadow-md"
-          />
+          <div className="relative shrink-0">
+            {isSafeAvatarUrl(student.avatar) ? (
+              <img
+                src={student.avatar}
+                alt={student.name}
+                className="w-16 h-16 rounded-2xl object-cover border-2 border-[#2F6FE0] shadow-md"
+              />
+            ) : (
+              <div className="w-16 h-16 rounded-2xl bg-[#0B1D3A] text-white font-sora font-extrabold text-xl flex items-center justify-center border-2 border-[#2F6FE0] shadow-md">
+                {getInitials(student.name)}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowPhotoModal((v) => !v)}
+              title="Update photo & device permissions"
+              className="mt-1 w-full text-[10px] font-bold text-blue-700 hover:underline cursor-pointer text-center"
+            >
+              Photo / Perms
+            </button>
+          </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-sora font-bold text-2xl text-[#0B1D3A]">{student.name}</h2>
               <span className="bg-[#2F6FE0]/10 text-[#2F6FE0] text-xs font-semibold px-2.5 py-0.5 rounded-full border border-[#2F6FE0]/20">
                 {student.gradeLevel}
               </span>
+              {(isSss || isJamb) && (
+                <span className="bg-emerald-50 text-emerald-800 text-xs font-bold px-2.5 py-0.5 rounded-full border border-emerald-200">
+                  {studentDept} Dept
+                </span>
+              )}
+              {isJamb && (
+                <span className="bg-amber-100 text-amber-900 text-xs font-black px-2.5 py-0.5 rounded-full border border-amber-300">
+                  JAMB Owner Mode
+                </span>
+              )}
             </div>
             <p className="text-xs text-[#5B6A88] mt-1 flex flex-wrap items-center gap-2">
-              <GraduationCap className="w-4 h-4 text-[#2F6FE0]" /> Student Portal • ID: {student.studentId || student.id}
+              <GraduationCap className="w-4 h-4 text-[#2F6FE0]" />
+              {isJamb ? 'JAMB Candidate Portal' : isSss ? `Senior Secondary (${studentDept})` : 'Junior Secondary Student'} • ID: {student.studentId || student.id}
               <span className="bg-blue-50 text-blue-800 text-[11px] font-mono font-bold px-2 py-0.5 rounded border border-blue-200">
                 Access PIN: {student.pin || '8842'}
               </span>
             </p>
             <div className="flex flex-wrap items-center gap-2 mt-3">
-              <button
-                type="button"
-                onClick={() => setActiveTab('jss-math')}
-                className="bg-[#0B1D3A] hover:bg-[#132C54] text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-amber-300" />
-                <span>Start a lesson</span>
-              </button>
-              {onNavigateRole && (
+              {isJss && (
                 <>
                   <button
                     type="button"
-                    onClick={() => onNavigateRole('jss2_math')}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                    onClick={() => setActiveTab('jss-math')}
+                    className="bg-[#0B1D3A] hover:bg-[#132C54] text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
                   >
-                    <Calculator className="w-3.5 h-3.5" />
-                    <span>JSS2 Math Studio</span>
+                    <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+                    <span>{canonicalLevel} Subjects</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onNavigateRole('jamb_driller')}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
-                  >
-                    <Award className="w-3.5 h-3.5" />
-                    <span>JAMB Driller (2000–2025)</span>
-                  </button>
+                  {onNavigateRole && (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateRole('jss2_math')}
+                      className="bg-blue-600 hover:bg-blue-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                    >
+                      <Calculator className="w-3.5 h-3.5" />
+                      <span>JSS2 Math Studio</span>
+                    </button>
+                  )}
                 </>
               )}
+              {isSss && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateRole?.('cbt')}
+                  className="bg-[#0B1D3A] hover:bg-[#132C54] text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{canonicalLevel} {studentDept} CBT</span>
+                </button>
+              )}
+              {isJamb && onNavigateRole && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateRole('jamb_driller')}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  <span>Launch JAMB Test Driller (2000–2025)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigateRole?.('cbt')}
+                className="bg-cyan-600 hover:bg-cyan-700 text-white font-sora font-bold text-xs px-4 py-2 rounded-xl transition cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>CBT Exam Gate (ID)</span>
+              </button>
             </div>
           </div>
         </div>
@@ -400,16 +504,18 @@ Keep the response clear, encouraging, direct, and under 4 concise sentences.`;
               </span>
             )}
           </button>
-          <button
-            onClick={() => setActiveTab('jss-math')}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-              activeTab === 'jss-math'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-blue-700 bg-blue-50/80 hover:bg-blue-100'
-            }`}
-          >
-            <Calculator className="w-3.5 h-3.5" /> JSS 1–3 All Subjects
-          </button>
+          {!isSss && !isJamb && (
+            <button
+              onClick={() => setActiveTab('jss-math')}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'jss-math'
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-blue-700 bg-blue-50/80 hover:bg-blue-100'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" /> {isJss ? `${canonicalLevel} Subjects` : 'JSS 1–3 Subjects'}
+            </button>
+          )}
           <button
             onClick={() => setActiveTab('cyber-security')}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
@@ -535,10 +641,145 @@ Keep the response clear, encouraging, direct, and under 4 concise sentences.`;
         </div>
       </div>
 
+      {showPhotoModal && (
+        <div className="bg-white border border-blue-200 rounded-3xl p-4 shadow-md space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="font-sora font-bold text-sm text-[#0B1D3A]">
+              Manage Profile Photo &amp; Device Permissions
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowPhotoModal(false)}
+              className="text-xs font-bold text-slate-500 hover:text-slate-900 cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <ProfilePhotoAndPermissions
+            name={student.name}
+            avatarUrl={student.avatar}
+            onAvatarChange={(url) => onUpdateAvatar?.(url)}
+            compact
+          />
+        </div>
+      )}
+
       {/* TAB CONTENT: DASHBOARD */}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
+          {/* Class / Department / JAMB Track Arrangement Banner */}
+          <div className={`rounded-3xl p-5 sm:p-6 border shadow-sm space-y-4 ${
+            isJamb
+              ? 'bg-gradient-to-r from-emerald-900 via-teal-900 to-[#0B1D3A] text-white border-emerald-500/40'
+              : isSss
+                ? 'bg-gradient-to-r from-indigo-900 via-blue-900 to-[#0B1D3A] text-white border-indigo-400/40'
+                : 'bg-white border-[#D8DFEA] text-[#0B1D3A]'
+          }`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${
+                  isJamb
+                    ? 'bg-amber-400 text-slate-950'
+                    : isSss
+                      ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-300/30'
+                      : 'bg-blue-100 text-blue-800'
+                }`}>
+                  {isJamb
+                    ? `JAMB UTME Owner Dashboard · ${studentDept}`
+                    : isSss
+                      ? `${canonicalLevel} · ${studentDept} Department`
+                      : `${canonicalLevel !== 'Other' ? canonicalLevel : 'Junior Secondary'} · All JSS Subjects`}
+                </span>
+                <h3 className="font-sora font-bold text-lg mt-1.5">
+                  {isJamb
+                    ? 'Your 4 Registered JAMB Subjects & Test Driller'
+                    : isSss
+                      ? `Senior Secondary ${studentDept} Subject Track`
+                      : `Your ${canonicalLevel !== 'Other' ? canonicalLevel : 'Junior Secondary'} Subject Curriculum`}
+                </h3>
+                <p className={`text-xs mt-0.5 ${isJamb || isSss ? 'text-slate-200' : 'text-slate-500'}`}>
+                  {isJamb
+                    ? 'Exclusive JAMB Test Driller access unlocked. Live interactive classes match your registered department & subjects.'
+                    : isSss
+                      ? `Dashboard arranged strictly for your registered ${studentDept} department.`
+                      : 'Full access exclusively to Junior Secondary subjects matching your class level. Live class invites appear when available.'}
+                </p>
+              </div>
+              {isJamb && onNavigateRole && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateRole('jamb_driller')}
+                  className="shrink-0 bg-amber-400 hover:bg-amber-300 text-slate-950 font-sora font-extrabold text-xs px-5 py-3 rounded-2xl shadow-md cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Award className="w-4 h-4" />
+                  Open Test Driller
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {trackSubjects.map((subj) => (
+                <span
+                  key={subj}
+                  className={`text-[11px] font-semibold px-3 py-1.5 rounded-xl border ${
+                    isJamb || isSss
+                      ? 'bg-white/10 border-white/20 text-white'
+                      : 'bg-blue-50 border-blue-200 text-blue-900'
+                  }`}
+                >
+                  {subj}
+                </span>
+              ))}
+            </div>
+          </div>
+
           <PWAInstallButton userSignedIn={true} variant="card" />
+
+          {/* Live 1-on-1 Classroom Invitation Spotlight */}
+          {visibleLiveInvites.length > 0 && (
+            <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-[#0B1D3A] rounded-3xl p-5 text-white shadow-lg border border-cyan-400/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-rose-500/25 border border-rose-400/50 text-rose-200 flex items-center justify-center shrink-0">
+                  <Video className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                      <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
+                      {visibleLiveInvites[0].status === 'live' ? 'LIVE CLASS NOW' : 'CLASS INVITE'}
+                    </span>
+                    <span className="text-[11px] font-mono text-cyan-200">
+                      {visibleLiveInvites[0].subject} • {visibleLiveInvites[0].gradeLevel}
+                    </span>
+                  </div>
+                  <h4 className="font-sora font-bold text-base text-white mt-0.5">
+                    {visibleLiveInvites[0].title}
+                  </h4>
+                  <p className="text-xs text-blue-100/85">
+                    Host: {visibleLiveInvites[0].teacherName}
+                    {visibleLiveInvites.length > 1
+                      ? ` • +${visibleLiveInvites.length - 1} more invite(s) on your notice board`
+                      : ' • Join interactively with video, mic & shared whiteboard'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('announcements')}
+                  className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer"
+                >
+                  All Invites ({visibleLiveInvites.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onJoinClassroom?.(visibleLiveInvites[0].roomId, 'student')}
+                  className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 shadow-md cursor-pointer"
+                >
+                  <Video className="w-3.5 h-3.5" /> Join Live Classroom
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Latest Campus Announcements Spotlight Banner */}
           {announcements.length > 0 && (
@@ -891,6 +1132,14 @@ Keep the response clear, encouraging, direct, and under 4 concise sentences.`;
           onNavigateRole={onNavigateRole}
           activeRole="student"
           userName={student.name}
+          liveClassrooms={liveClassrooms}
+          onJoinClassroom={(roomId) => onJoinClassroom?.(roomId, 'student')}
+          studentProfile={{
+            id: student.id,
+            studentId: student.studentId,
+            name: student.name,
+            gradeLevel: student.gradeLevel,
+          }}
         />
       )}
 
